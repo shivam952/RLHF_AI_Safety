@@ -1,0 +1,12 @@
+services:
+  ai-safety-workshop:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
