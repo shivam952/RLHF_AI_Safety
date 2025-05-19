@@ -29,8 +29,8 @@ def main():
         
         st.markdown("---")
         st.info(
-            "AI Safety Workshop Application\n\n"
-            "Developed for European Parliament members and policy makers."
+            "AI Safety Workshop\n\n"
+            "Developed by [Duncan Eddy](https://duncaneddy.com/)."
         )
     
     # Display the selected page

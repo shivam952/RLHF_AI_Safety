@@ -4,6 +4,11 @@ import pandas as pd
 import plotly.graph_objects as go
 
 def show_module3():
+    # --- Sidebar for Global Settings ---
+    st.sidebar.header("Global Settings")
+    user_seed = st.sidebar.number_input("Set Master Random Seed", value=42, step=1, min_value=0,
+                                        help="Controls data generation for reproducibility.")
+    
     st.title("Module 3: Robustness of AI Models")
     
     st.markdown("""
