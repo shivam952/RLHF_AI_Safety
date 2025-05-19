@@ -9,7 +9,7 @@ def show_module3():
     user_seed = st.sidebar.number_input("Set Master Random Seed", value=42, step=1, min_value=0,
                                         help="Controls data generation for reproducibility.")
     
-    st.title("Module 3: Robustness of AI Models")
+    st.title("Module 2: Robustness of AI Models")
     
     st.markdown("""
     ## Understanding Model Robustness

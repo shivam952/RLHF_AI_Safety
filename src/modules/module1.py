@@ -91,6 +91,51 @@ def get_true_function_visualization_points(X_data_range: np.ndarray, model_type:
     y_true_smooth = calculate_true_prices(X_smooth, model_type, min_size, max_size)
     return X_smooth, y_true_smooth
 
+# --- Helper function for game's random size generation ---
+def _get_new_random_game_size(
+    X_train_data: np.ndarray | None,
+    overall_min_feature_val: float,
+    overall_max_feature_val: float
+) -> float:
+    """
+    Determines a random house size for the game.
+    It prioritizes the range of X_train_data if available and valid.
+    If X_train_data's range is a single point, it attempts to use
+    overall_min_feature_val and overall_max_feature_val if they provide a wider range.
+    If all available ranges collapse to a single point, that point is returned.
+    """
+
+    current_min_bound = overall_min_feature_val
+    current_max_bound = overall_max_feature_val
+
+    if X_train_data is not None and X_train_data.size > 0:
+        x_train_min = float(np.min(X_train_data))
+        x_train_max = float(np.max(X_train_data))
+
+        if x_train_min < x_train_max: # X_train offers a valid range
+            current_min_bound = x_train_min
+            current_max_bound = x_train_max
+        elif x_train_min == x_train_max: # X_train is a single point
+            # If X_train is a point, but overall_min/max_feature_val offer a wider range,
+            # prefer the wider range to ensure "randomness".
+            # Otherwise, current_min/max_bound will remain overall_min/max_feature_val.
+            # If overall_min/max_feature_val are also a single point, that's what we'll use.
+            if not (overall_min_feature_val < overall_max_feature_val): # overall is also a point
+                 current_min_bound = x_train_min # stick to X_train's single point
+                 current_max_bound = x_train_min
+            # else: current_min_bound and current_max_bound are already overall_min/max_feature_val
+
+    if current_min_bound >= current_max_bound:
+        # If, after all logic, the range is still a single point or invalid
+        return float(current_min_bound)
+    else:
+        # Use a different random generator for the game
+        rng = np.random.default_rng()
+        value = float(rng.uniform(current_min_bound, current_max_bound))
+        print(f"Generated random size for game: {value} (min: {current_min_bound}, max: {current_max_bound})")
+        return value
+
+
 # --- Main Application ---
 def show_module1():
     # --- Sidebar for Global Settings ---
@@ -99,6 +144,7 @@ def show_module1():
                                         help="Controls data generation for reproducibility.")
 
     # Initialize session state for the interactive game
+    # These are fine
     if 'interactive_predictions' not in st.session_state:
         st.session_state.interactive_predictions = []
     if 'user_cumulative_abs_error' not in st.session_state:
@@ -108,7 +154,7 @@ def show_module1():
     if 'prediction_count' not in st.session_state:
         st.session_state.prediction_count = 0
 
-    st.header("Module 1: Predicting House Prices")
+    st.title("Module 1: Predicting House Prices")
 
     st.markdown("""                
     In this module, you will learn about some fundamental concepts in machine learning and AI, using the task of predicting house prices as a practical example.
@@ -225,7 +271,7 @@ def show_module1():
                 help="Choose the underlying pattern for synthetic data, or use a real dataset."
             )
             # Define min/max size based on synthetic data, real data will have its own range.
-            min_feature_val, max_feature_val = 50, 250 # Default for synthetic size
+            min_feature_val, max_feature_val = 50.0, 250.0 # Default for synthetic size (use float)
             
             n_samples = st.slider(
                 "Number of Training Data Points", 
@@ -244,43 +290,38 @@ def show_module1():
                     help="Standard deviation of noise as a fraction of the true price (e.g., 0.1 = 10% noise). Set to 0 for no noise."
                 )
 
-            # Polynomial degree slider logic
-            max_allowed_degree_for_samples = n_samples - 1
+            max_allowed_degree_for_samples = n_samples - 1 if n_samples > 0 else 0 # Ensure positive
             
-            if n_samples <= 1 : # Should not happen with min_value=2 for n_samples
-                 polynomial_degree = 1
+            if n_samples <= 1 : 
+                 polynomial_degree = 1 # Should not happen with min_value=2 for n_samples
                  st.markdown(f"ℹ️ With only {n_samples} data sample, polynomial degree is limited.")
-            elif n_samples == 2: # Degree must be 1 for 2 points
+            elif n_samples == 2: 
                 polynomial_degree = 1
                 st.markdown(f"ℹ️ With {n_samples} data samples, the polynomial degree is fixed at {polynomial_degree} (a straight line).")
             else:
-                # n_samples > 2, so max_allowed_degree_for_samples is at least 2
-                # Cap slider max at 50 for performance/stability, or less if few samples
-                slider_max_degree = min(50, max_allowed_degree_for_samples)
+                slider_max_degree = min(50, max_allowed_degree_for_samples if max_allowed_degree_for_samples > 0 else 1)
                 polynomial_degree = st.slider(
                     "Model Complexity (Polynomial Degree)",
                     min_value=1,
                     max_value=slider_max_degree, 
-                    value=1,
+                    value=1, # Default to 1
                     help=f"Degree of the polynomial. Max sensible for {n_samples} samples: {max_allowed_degree_for_samples} (UI capped at {slider_max_degree})."
                 )
         
-        # Generate or load training data
         X_train, y_train, y_true_train_points = None, None, None
-        unit_label, price_unit_raw = "sq m", "€" # Defaults for synthetic
+        unit_label, price_unit_raw = "sq m", "€" 
 
         if model_type == "real":
             X_train_full, y_train_full, _ = load_real_housing_data()
             unit_label, price_unit_raw = "sq ft", "$"
             if X_train_full.size == 0:
                 st.error("Failed to load real housing data. Cannot proceed with training.")
-                return # Stop this section
+                # Critical error, stop rendering this section if data is essential
+                st.stop() # Added st.stop() to halt execution here
             
-            # Update feature range based on real data for context
             min_feature_val, max_feature_val = float(np.min(X_train_full)), float(np.max(X_train_full))
 
-            # Sample from the full real dataset for training
-            np.random.seed(user_seed) # Ensure sampling is reproducible
+            np.random.seed(user_seed) 
             if n_samples <= len(X_train_full):
                 indices = np.random.choice(len(X_train_full), n_samples, replace=False)
                 X_train, y_train = X_train_full[indices], y_train_full[indices]
@@ -290,17 +331,21 @@ def show_module1():
         else:
             X_train, y_train, y_true_train_points = generate_housing_data(
                 n_samples=n_samples, noise_level=noise_level, seed=user_seed, 
-                model_type=model_type, min_size_sqm=min_feature_val, max_size_sqm=max_feature_val
+                model_type=model_type, min_size_sqm=int(min_feature_val), max_size_sqm=int(max_feature_val)
             )
         
-        # Model training
+        # model = make_pipeline(
+        #     PolynomialFeatures(degree=polynomial_degree, include_bias=False),
+        #     LinearRegression(fit_intercept=True)
+        # )
+
         model = make_pipeline(
-            PolynomialFeatures(degree=polynomial_degree, include_bias=False),
-            LinearRegression(fit_intercept=True)
+            PolynomialFeatures(degree=polynomial_degree, include_bias=True),
+            LinearRegression(fit_intercept=False)
         )
         
         fit_successful = False
-        train_rmse, min_abs_train_error, max_abs_train_error = 0, 0, 0
+        train_rmse, min_abs_train_error, max_abs_train_error = 0.0, 0.0, 0.0
         train_mse_for_ratio = 1.0 
 
         if X_train is not None and X_train.size > 0 and y_train is not None and y_train.size > 0:
@@ -309,13 +354,13 @@ def show_module1():
                 fit_successful = True
                 y_train_pred = model.predict(X_train)
                 train_mse_for_ratio = mean_squared_error(y_train, y_train_pred)
-                train_rmse = np.sqrt(train_mse_for_ratio)
+                train_rmse = np.sqrt(train_mse_for_ratio) if train_mse_for_ratio >=0 else 0.0 # ensure non-negative for sqrt
                 
                 abs_train_errors = np.abs(y_train - y_train_pred)
-                min_abs_train_error = np.min(abs_train_errors) if abs_train_errors.size > 0 else 0
-                max_abs_train_error = np.max(abs_train_errors) if abs_train_errors.size > 0 else 0
+                min_abs_train_error = np.min(abs_train_errors) if abs_train_errors.size > 0 else 0.0
+                max_abs_train_error = np.max(abs_train_errors) if abs_train_errors.size > 0 else 0.0
             except ValueError as ve:
-                if "Sample wise sse will be returned if scalar an array" in str(ve): # A specific sklearn error
+                if "Sample wise sse will be returned if scalar an array" in str(ve): 
                      st.error(f"Error fitting model: This can happen if all X values are identical with a high polynomial degree. Try different data or lower degree. Details: {ve}")
                 else:
                     st.error(f"Error fitting model: {ve}")
@@ -326,13 +371,11 @@ def show_module1():
 
         if fit_successful:
             st.markdown("#### Training Performance Metrics")
-            # Display errors in thousands
             c1, c2, c3 = st.columns(3)
             c1.metric(f"Training RMSE (in k{price_unit_raw})", f"{train_rmse/1000:.2f}")
             c2.metric(f"Min Abs Error (in k{price_unit_raw})", f"{min_abs_train_error/1000:.2f}")
             c3.metric(f"Max Abs Error (in k{price_unit_raw})", f"{max_abs_train_error/1000:.2f}")
 
-            # Training plot
             X_min_viz, X_max_viz = (np.min(X_train), np.max(X_train)) if X_train.size > 0 else (min_feature_val, max_feature_val)
             if X_min_viz == X_max_viz : X_max_viz = X_min_viz + 1 
             X_smooth_viz = np.linspace(X_min_viz, X_max_viz, 300).reshape(-1, 1)
@@ -342,14 +385,8 @@ def show_module1():
             fig_train_plot.add_trace(go.Scatter(x=X_train.flatten(), y=y_train, mode='markers', name='Training Data', marker=dict(color='blue')))
             fig_train_plot.add_trace(go.Scatter(x=X_smooth_viz.flatten(), y=y_smooth_viz.flatten(), mode='lines', name='Model Prediction', line=dict(color='red', width=2)))
             
-            # Uncomment this is we want to show the true function for synthetic data
-            # if model_type != "real":
-            #     X_true_func_viz, y_true_func_viz = get_true_function_visualization_points(X_train, model_type, int(min_feature_val), int(max_feature_val))
-            #     if X_true_func_viz.size > 0:
-            #         fig_train_plot.add_trace(go.Scatter(x=X_true_func_viz.flatten(), y=y_true_func_viz.flatten(), mode='lines', name='True Underlying Function', line=dict(color='green', dash='dash', width=2)))
-            
-            y_data_for_range = y_train
-            if y_smooth_viz.size > 0: y_data_for_range = np.concatenate((y_data_for_range, y_smooth_viz))
+            y_data_for_range = y_train if y_train is not None else np.array([])
+            if y_smooth_viz.size > 0: y_data_for_range = np.concatenate((y_data_for_range, y_smooth_viz.flatten()))
             plot_y_min = 0
             plot_y_max = np.max(y_data_for_range) * 1.1 if y_data_for_range.size > 0 else 1000
 
@@ -358,11 +395,10 @@ def show_module1():
                                          yaxis_range=[plot_y_min, plot_y_max])
             st.plotly_chart(fig_train_plot, use_container_width=True)
             
-            # Note on perfect fit
             num_params = polynomial_degree + 1
             if num_params == n_samples and model_type != "real":
                 interp_type = "noiseless" if noise_level == 0 else "noisy"
-                if train_rmse < 1e-1: # RMSE check, looser threshold
+                if train_rmse < 1e-1: 
                      st.info(f"The model has {num_params} parameters and there are {n_samples} data points. It is perfectly interpolating the {interp_type} training data (Training RMSE: {train_rmse/1000:.3f}k{price_unit_raw}).")
 
     # --- Section 3: Apply Your Trained Model (Interactive Game) ---
@@ -379,113 +415,251 @@ def show_module1():
         if not fit_successful:
             st.warning("Please train a model in Step 2 before starting the prediction challenge.")
         else:            
-            # Display training data plot for reference
-            if X_train is not None and X_train.size > 0:
-                st.markdown("##### Reference: Your Training Data")
-                fig_ref = go.Figure()
-                fig_ref.add_trace(go.Scatter(x=X_train.flatten(), y=y_train, mode='markers', name='Training Data', marker=dict(color='rgba(0,0,255,0.5)')))
-                if model_type != "real": # Also show true function if synthetic
-                    X_true_ref, y_true_ref = get_true_function_visualization_points(X_train, model_type, int(min_feature_val), int(max_feature_val))
-                    # if X_true_ref.size > 0:
-                    #     fig_ref.add_trace(go.Scatter(x=X_true_ref.flatten(), y=y_true_ref.flatten(), mode='lines', name='True Underlying Function', line=dict(color='rgba(0,128,0,0.5)', dash='dash')))
+            # Initialize additional session state variables for the game
+            if 'current_random_size' not in st.session_state:
+                st.session_state.current_random_size = _get_new_random_game_size(X_train, min_feature_val, max_feature_val)
+            if 'user_predictions' not in st.session_state:
+                st.session_state.user_predictions = []
+            if 'model_predictions' not in st.session_state:
+                st.session_state.model_predictions = []
+            if 'true_prices' not in st.session_state:
+                st.session_state.true_prices = []
+            if 'history_sizes' not in st.session_state:
+                st.session_state.history_sizes = []
+
+            # Simplified display of the current random size
+            st.markdown(f"### 🎯 Predict the price for different houses")
+
+            st.metric("Predict Price for House:", f"{st.session_state.current_random_size:.2f} {unit_label}", delta=None, delta_color="normal")
+
+            fig_history = go.Figure()
+
+            # Determine plot range for model prediction line based on history and current point
+            # Add model prediction line if there's history or it's the first point to predict
+            # This ensures the line is drawn even for the very first prediction point.
+            plot_points_x = list(st.session_state.history_sizes) + [st.session_state.current_random_size]
+            if plot_points_x: # Ensure there are points to define a range
+                X_min_plot = min(plot_points_x) - 10
+                X_max_plot = max(plot_points_x) + 10
+                if X_min_plot < X_max_plot: # Ensure valid range for linspace
+                    X_smooth_game = np.linspace(min_feature_val, max_feature_val, 300).reshape(-1, 1)
+                    try:
+                        y_smooth_game = model.predict(X_smooth_game)
+                        fig_history.add_trace(go.Scatter(
+                            x=X_smooth_game.flatten(), y=y_smooth_game.flatten(), mode='lines',
+                            name='Model Prediction Line', line=dict(color='red', width=2, dash='dash')
+                        ))
+                    except Exception as e:
+                        st.warning(f"Could not draw model prediction line: {e}")
+                elif len(plot_points_x) == 1: # Single point case
+                     # Draw model's prediction for this single point if linspace is not possible
+                    try:
+                        y_single_point_model = model.predict(np.array([[plot_points_x[0]]]))[0]
+                        fig_history.add_trace(go.Scatter(
+                            x=[plot_points_x[0]], y=[y_single_point_model], mode='markers',
+                            name='Model Prediction at Point', marker=dict(color='red', size=8, symbol='x')
+                        ))
+                    except Exception as e:
+                         st.warning(f"Could not draw model prediction for single point: {e}")
+
+
+            fig_history.add_trace(go.Scatter(
+                x=[st.session_state.current_random_size], 
+                y=[0], 
+                mode='markers',
+                name='Current Point (Predict This)', 
+                marker=dict(color='orange', size=15, symbol='diamond', line=dict(width=2, color='black'))
+            ))
+
+            for i, size_val in enumerate(st.session_state.history_sizes): # Renamed size to size_val
+                fig_history.add_trace(go.Scatter(
+                    x=[size_val], y=[st.session_state.user_predictions[i]], mode='markers',
+                    name='Your Prediction', marker=dict(color='blue', size=10),
+                    showlegend=i==0 
+                ))
+                fig_history.add_trace(go.Scatter(
+                    x=[size_val], y=[st.session_state.model_predictions[i]], mode='markers',
+                    name='Model Prediction', marker=dict(color='red', size=10),
+                    showlegend=i==0 
+                ))
+                if st.session_state.true_prices[i] is not None:
+                    fig_history.add_trace(go.Scatter(
+                        x=[size_val], y=[st.session_state.true_prices[i]], mode='markers',
+                        name='True Price', marker=dict(color='green', size=10),
+                        showlegend=i==0 
+                    ))
+
+            y_min_plot_game, y_max_plot_game = 0, (np.mean(y_train) * 2 if y_train is not None and y_train.size >0 else 100000.0) # Default y_max
+            if len(st.session_state.history_sizes) > 0:
+                all_y_values = (
+                    st.session_state.user_predictions + 
+                    st.session_state.model_predictions + 
+                    [p for p in st.session_state.true_prices if p is not None]
+                )
+                if all_y_values: # Ensure not empty
+                    y_min_plot_game = 0 
+                    y_max_plot_game = max(all_y_values) * 1.1 
+            fig_history.update_layout(yaxis_range=[y_min_plot_game, y_max_plot_game])
+
+
+            fig_history.update_layout(
+                title='Prediction Game: Your Guesses vs. Model',
+                xaxis_title=f'House Size ({unit_label})',
+                yaxis_title=f'House Price ({price_unit_raw})',
+                xaxis_range=[min_feature_val, max_feature_val],
+                height=400
+            )
+            st.plotly_chart(fig_history, use_container_width=True)
+
+            input_col, button_col = st.columns(2)
+            with input_col:
+                user_predicted_price = st.number_input(
+                    f"Your Price Prediction (k{price_unit_raw}):", 
+                    min_value=0.0, 
+                    # value=float(np.mean(y_train) if y_train is not None and y_train.size > 0 else 50000.0),
+                    step=1000.0,
+                    key=f"user_price_prediction_{st.session_state.current_random_size}" # Make key dynamic if needed
+                )*1e3
+            with button_col:
+                st.markdown("<br/>", unsafe_allow_html=True) 
+                submit_button_pressed = st.button("Submit My Prediction & See Results", use_container_width=True, type="primary")
+
+            if submit_button_pressed:
+                current_size_submitted = st.session_state.current_random_size # Use the size that was displayed
+                model_predicted_price = model.predict(np.array([[current_size_submitted]]))[0]
                 
-                y_data_for_ref_range = y_train
-                ref_plot_y_min = 0
-                ref_plot_y_max = np.max(y_data_for_ref_range) * 1.1 if y_data_for_ref_range.size > 0 else 1000
-                fig_ref.update_layout(height=300, xaxis_title=f"House Size ({unit_label})", yaxis_title=f"House Price ({price_unit_raw})", yaxis_range=[ref_plot_y_min, ref_plot_y_max], margin=dict(t=20, b=0))
-                st.plotly_chart(fig_ref, use_container_width=True)
-
-            st.markdown("---")
-            game_col1, game_col2 = st.columns(2)
-            with game_col1:
-                # Use actual range of training X for slider, or defined min/max if no X_train
-                slider_min = float(np.min(X_train)) if X_train is not None and X_train.size > 0 else float(min_feature_val)
-                slider_max = float(np.max(X_train)) if X_train is not None and X_train.size > 0 else float(max_feature_val)
-                if slider_min == slider_max: slider_max += 1.0 # Ensure range for number_input step if min=max
-
-                input_size = st.number_input(f"Enter House Size ({unit_label}):", 
-                                             min_value=slider_min, 
-                                             max_value=slider_max, 
-                                             value=(slider_min + slider_max) / 2, 
-                                             step=max(0.01, (slider_max-slider_min)/100) # Dynamic step
-                                             )
-                user_predicted_price = st.number_input(f"Your Price Prediction ({price_unit_raw}):", 
-                                                       min_value=0.0, 
-                                                       value= np.mean(y_train) if y_train is not None and y_train.size > 0 else 50000.0,
-                                                       step=1000.0)
-
-            with game_col2:
-                st.markdown("<br/><br/>", unsafe_allow_html=True) # Spacer
-                if st.button("Submit My Prediction & See Model's", use_container_width=True, type="primary"):
-                    model_predicted_price = model.predict(np.array([[input_size]]))[0]
-                    true_price_for_input = None
-                    if model_type != "real":
-                        true_price_for_input = calculate_true_prices(np.array([[input_size]]), model_type, int(min_feature_val), int(max_feature_val))[0]
-
-                    st.session_state.prediction_count += 1
-                    user_error = np.abs(user_predicted_price - (true_price_for_input if true_price_for_input is not None else model_predicted_price)) # Fallback to model price if true is unknown
-                    model_error = np.abs(model_predicted_price - (true_price_for_input if true_price_for_input is not None else user_predicted_price)) # Symmetric fallback for model
-
-                    st.session_state.user_cumulative_abs_error += user_error
-                    st.session_state.model_cumulative_abs_error += model_error
-                    
-                    prediction_record = {
-                        "size": input_size,
-                        "user_pred": user_predicted_price,
-                        "model_pred": model_predicted_price,
-                        "true_price": true_price_for_input,
-                        "user_abs_err_k": user_error / 1000,
-                        "model_abs_err_k": model_error / 1000
-                    }
-                    st.session_state.interactive_predictions.append(prediction_record)
-
-                    # Display current round results
-                    st.success(f"Predictions for house size: {input_size:.2f} {unit_label}")
-                    res_c1, res_c2, res_c3 = st.columns(3)
-                    res_c1.metric(f"Your Guess (k{price_unit_raw})", f"{user_predicted_price/1000:.2f}", delta=f"{-user_error/1000:.2f}k (vs true/model)", delta_color="inverse")
-                    res_c2.metric(f"Model's Guess (k{price_unit_raw})", f"{model_predicted_price/1000:.2f}", delta=f"{-model_error/1000:.2f}k (vs true/user)", delta_color="inverse")
-                    if true_price_for_input is not None:
-                        res_c3.metric(f"Actual Price (k{price_unit_raw})", f"{true_price_for_input/1000:.2f}")
-                    else:
-                        res_c3.info("True price unknown for real data in this game.")
-            
-            st.markdown("---")
-            st.markdown("#### Prediction Scoreboard")
-            if st.session_state.prediction_count > 0:
-                avg_user_err = st.session_state.user_cumulative_abs_error / st.session_state.prediction_count
-                avg_model_err = st.session_state.model_cumulative_abs_error / st.session_state.prediction_count
+                true_price_for_input = None
+                if model_type != "real":
+                    true_price_for_input = calculate_true_prices(
+                        np.array([[current_size_submitted]]), model_type, int(min_feature_val), int(max_feature_val)
+                    )[0]
                 
-                score_c1, score_c2 = st.columns(2)
-                score_c1.metric(f"Your Avg. Abs. Error (k{price_unit_raw})", f"{avg_user_err/1000:.2f}")
-                score_c2.metric(f"Model's Avg. Abs. Error (k{price_unit_raw})", f"{avg_model_err/1000:.2f}")
-
-                if avg_user_err < avg_model_err:
-                    st.balloons()
-                    st.success("You're outperforming the model so far! 🎉")
-                elif avg_model_err < avg_user_err:
-                    st.info("The model is currently more accurate on average. Keep trying!")
+                st.session_state.history_sizes.append(current_size_submitted)
+                st.session_state.user_predictions.append(user_predicted_price)
+                st.session_state.model_predictions.append(model_predicted_price)
+                st.session_state.true_prices.append(true_price_for_input)
+                
+                # Generate a new random size for the *next* prediction round
+                st.session_state.current_random_size = _get_new_random_game_size(X_train, min_feature_val, max_feature_val)
+                
+                st.markdown("---")
+                st.markdown(f"#### Results for house size: {current_size_submitted:.2f} {unit_label}")
+                
+                res_c1, res_c2, res_c3 = st.columns(3)
+                
+                # Determine reference for error calculation
+                reference_price_user = true_price_for_input if true_price_for_input is not None else model_predicted_price
+                reference_price_model = true_price_for_input if true_price_for_input is not None else user_predicted_price # Comparing model to user if true is unknown
+                                    
+                user_error = np.abs(user_predicted_price - reference_price_user)
+                model_error_val = np.abs(model_predicted_price - reference_price_model) # Renamed model_error to model_error_val
+                
+                res_c1.metric(f"Your Guess (k{price_unit_raw})", f"{user_predicted_price/1000:.2f}", 
+                            delta=f"{-user_error/1000:.2f}k vs {'True' if true_price_for_input is not None else 'Model'}", 
+                            delta_color="inverse")
+                res_c2.metric(f"Model's Guess (k{price_unit_raw})", f"{model_predicted_price/1000:.2f}", 
+                            delta=f"{-model_error_val/1000:.2f}k vs {'True' if true_price_for_input is not None else 'You'}", 
+                            delta_color="inverse")
+                
+                if true_price_for_input is not None:
+                    res_c3.metric(f"Actual Price (k{price_unit_raw})", f"{true_price_for_input/1000:.2f}")
                 else:
-                    st.info("You and the model are neck and neck!")
+                    res_c3.info("True price for this specific game point is unknown (real data). Comparison is against model/user.")
+                
+                st.rerun() # Rerun to update the displayed current_random_size and plot
 
-                st.markdown("##### Prediction History")
-                history_df = pd.DataFrame(st.session_state.interactive_predictions)
-                # Format for display
-                history_df_display = history_df.copy()
-                for col in ['user_pred', 'model_pred', 'true_price']:
-                    if col in history_df_display.columns and history_df_display[col].notna().any():
-                         history_df_display[col] = history_df_display[col].apply(lambda x: f"{x/1000:.2f}k" if pd.notna(x) else "N/A")
-                st.dataframe(history_df_display[['size', 'user_pred', 'model_pred', 'true_price', 'user_abs_err_k', 'model_abs_err_k']].rename(
-                    columns={'user_abs_err_k': 'Your Err (k)', 'model_abs_err_k': 'Model Err (k)'}
-                ), use_container_width=True)
+            if len(st.session_state.history_sizes) > 0:
+                st.markdown("---")
+                
+                true_for_rmse_calc = []
+                user_preds_for_rmse = []
+                model_preds_for_rmse = []
 
-            if st.button("Reset Prediction Scoreboard & History", use_container_width=True):
-                st.session_state.interactive_predictions = []
-                st.session_state.user_cumulative_abs_error = 0.0
-                st.session_state.model_cumulative_abs_error = 0.0
-                st.session_state.prediction_count = 0
+                # Determine comparison baseline for RMSE
+                # If true prices are available (synthetic data), use them
+                if not all(p is None for p in st.session_state.true_prices):
+                    comparison_baseline = "True Prices"
+                    for i, tp in enumerate(st.session_state.true_prices):
+                        if tp is not None:
+                            true_for_rmse_calc.append(tp)
+                            user_preds_for_rmse.append(st.session_state.user_predictions[i])
+                            model_preds_for_rmse.append(st.session_state.model_predictions[i])
+                else: # For real data, true game prices are unknown, compare user to model
+                    comparison_baseline = "Model's Predictions"
+                    true_for_rmse_calc = st.session_state.model_predictions # Model is the "truth"
+                    user_preds_for_rmse = st.session_state.user_predictions
+                    model_preds_for_rmse = st.session_state.model_predictions
+
+
+                if len(true_for_rmse_calc) > 0:
+
+                    st.markdown(f"#### Last Prediction")
+
+                    prices_c1, prices_c2, prices_c3 = st.columns(3)
+                    prices_c1.metric(f"True Price (k{price_unit_raw})", f"{true_for_rmse_calc[-1]/1000:.2f}")
+                    prices_c2.metric("Your Price (k{price_unit_raw})", f"{user_preds_for_rmse[-1]/1000:.2f}")
+                    prices_c3.metric("Model Price (k{price_unit_raw})", f"{model_preds_for_rmse[-1]/1000:.2f}")
+                
+                    st.markdown(f"#### Overall Prediction Performance (vs. {comparison_baseline})")
+                    
+                    user_rmse = np.sqrt(mean_squared_error(true_for_rmse_calc, user_preds_for_rmse))
+                    # Model RMSE is 0 if comparing model against itself
+                    model_rmse = np.sqrt(mean_squared_error(true_for_rmse_calc, model_preds_for_rmse)) 
+                                        
+                    score_c1, score_c2 = st.columns(2)
+                    score_c1.metric(f"Your RMSE (k{price_unit_raw})", f"{user_rmse/1000:.2f}")
+                    score_c2.metric(f"Model's RMSE (k{price_unit_raw})", f"{model_rmse/1000:.2f}")
+                    
+                    # Adjusted balloon logic: only if comparing against true prices and model_rmse is not effectively zero
+                    if comparison_baseline == "True Prices" and user_rmse < model_rmse and not np.isclose(model_rmse, 0):
+                        # st.balloons() # <-- Removed balloons as requested
+                        st.success("You're outperforming the model against true prices! 🎉")
+                    elif model_rmse < user_rmse : # Handles both "True Prices" and "Model's Predictions" baseline
+                        st.info("The model is currently more accurate. Keep trying!")
+                    elif np.isclose(user_rmse, model_rmse):
+                         st.info("You and the model are performing similarly!")
+                    # else: user_rmse is likely higher or model_rmse was zero
+
+
+                st.markdown("#### Prediction History Table")
+                history_df_data = {
+                    'Size': st.session_state.history_sizes,
+                    'Your Prediction': [f"{p/1000:.2f}k" for p in st.session_state.user_predictions],
+                    'Model Prediction': [f"{p/1000:.2f}k" for p in st.session_state.model_predictions],
+                    'True Price': [f"{p/1000:.2f}k" if p is not None else "Unknown" for p in st.session_state.true_prices]
+                }
+
+                user_errors_display = []
+                model_errors_display = []
+
+                for i, tp_hist in enumerate(st.session_state.true_prices):
+                    user_pred_hist = st.session_state.user_predictions[i]
+                    model_pred_hist = st.session_state.model_predictions[i]
+                    
+                    ref_price_hist = tp_hist if tp_hist is not None else model_pred_hist # For user error against true or model
+                    user_errors_display.append(f"{abs(user_pred_hist - ref_price_hist)/1000:.2f}k")
+
+                    ref_price_model_hist = tp_hist if tp_hist is not None else user_pred_hist # For model error against true or user
+                    model_errors_display.append(f"{abs(model_pred_hist - ref_price_model_hist)/1000:.2f}k")
+
+                history_df_data['Your Error'] = user_errors_display
+                history_df_data['Model Error'] = model_errors_display
+                history_df = pd.DataFrame(history_df_data)
+                
+                st.dataframe(history_df, use_container_width=True)
+
+            if st.button("Reset Prediction Game", use_container_width=True):
+                st.session_state.history_sizes = []
+                st.session_state.user_predictions = []
+                st.session_state.model_predictions = []
+                st.session_state.true_prices = []
+                st.session_state.current_random_size = _get_new_random_game_size(X_train, min_feature_val, max_feature_val)
+                if 'single_point_warning' in st.session_state: # Clean up warning state on reset
+                    del st.session_state.single_point_warning
                 st.rerun()
 
     # --- Section 4: Model Evaluation on Unseen Data ---
+    # (Rest of the code remains the same)
     st.header("📊 4. Evaluating Model Generalization")
 
     st.markdown("""
@@ -501,9 +675,11 @@ def show_module1():
     """)
 
     with st.container(border=True):
-        if not fit_successful:
+        if not fit_successful: # Ensure this check uses the correct fit_successful from section 2
             st.warning("Train a model (Step 2) before evaluating on a test set.")
-            return
+            # return # Replaced by st.stop() for clarity that execution of this section stops
+            st.stop()
+
 
         test_size = st.slider(
             "Number of Test Data Points", min_value=5, max_value=200, value=100, key="test_size_slider",
@@ -512,122 +688,168 @@ def show_module1():
         
         X_test, y_test, y_true_test_points = None, None, None
         if model_type == "real":
-            if X_train_full.size > 0: # Assumes X_train_full loaded earlier
-                # Ensure test data is different from training if possible
-                # This is a simplified split; for rigorous results, use sklearn's train_test_split earlier
-                all_indices = np.arange(len(X_train_full))
-                # Attempt to get indices not used in X_train (if X_train was a sample)
-                # This is complex if X_train indices are not stored. For simplicity, resample ensuring different seed.
-                np.random.seed(user_seed + 1) # Different seed for test sampling
-                if test_size <= len(X_train_full):
-                     test_indices = np.random.choice(all_indices, test_size, replace=False)
-                else: # If test_size is larger than dataset, take all and allow replacement for sample size
-                     test_indices = np.random.choice(all_indices, test_size, replace=True)
-                X_test, y_test = X_train_full[test_indices], y_train_full[test_indices]
+            # Need to ensure X_train_full is available here. It's defined in section 2.
+            # This assumes X_train_full was loaded. If not, load_real_housing_data() should be called,
+            # or ensure it's passed or accessible if Section 2 failed to load it but Section 4 is reached.
+            # For simplicity, we assume X_train_full is populated if model_type is real and fit was successful.
+            if 'X_train_full' not in locals() and 'X_train_full' not in globals():
+                 # Attempt to load if not available, though ideally it's from Section 2's scope
+                 _X_train_full_temp, _y_train_full_temp, _ = load_real_housing_data()
+                 if _X_train_full_temp.size == 0:
+                     st.error("Real data not loaded, cannot generate a real test set.")
+                     st.stop()
+                 X_train_full_ref = _X_train_full_temp # Use temp if loaded here
+                 y_train_full_ref = _y_train_full_temp
             else:
-                st.error("Real data not loaded, cannot generate a real test set.")
-                return
-        else:
+                 X_train_full_ref = X_train_full # Use from Section 2
+                 y_train_full_ref = y_train_full
+
+
+            if X_train_full_ref.size > 0:
+                all_indices = np.arange(len(X_train_full_ref))
+                np.random.seed(user_seed + 1) 
+                
+                # Ensure test indices are different from training indices if X_train was sampled
+                # This is a simplified approach. For robust splitting, sklearn.model_selection.train_test_split
+                # should be used on X_train_full *before* section 2's X_train sampling.
+                # Given current structure, we just sample differently.
+                
+                num_available_for_test = len(X_train_full_ref)
+                # If X_train (from Section 2) exists and was sampled from X_train_full_ref, try to get disjoint set
+                # This is complex without knowing original training indices. Simplest: sample with different seed.
+                # The current code already uses user_seed + 1 for test data.
+
+                actual_test_size = min(test_size, num_available_for_test)
+                if test_size > num_available_for_test:
+                    st.warning(f"Requested {test_size} test samples, but only {num_available_for_test} available in the full real dataset. Using {num_available_for_test}.")
+
+                if actual_test_size > 0 :
+                    test_indices = np.random.choice(all_indices, actual_test_size, replace=False if actual_test_size <= num_available_for_test else True)
+                    X_test, y_test = X_train_full_ref[test_indices], y_train_full_ref[test_indices]
+                    y_true_test_points = y_test # For real data, observed y is the "true" point
+                else:
+                    st.error("Cannot generate test set, not enough data points available.")
+                    st.stop()
+            else:
+                st.error("Real data not loaded (X_train_full_ref is empty), cannot generate a real test set.")
+                st.stop()
+        else: # Synthetic data
+            # Use the min_feature_val and max_feature_val from Section 2 context
             X_test, y_test, y_true_test_points = generate_housing_data(
-                n_samples=test_size, noise_level=noise_level, seed=user_seed + 1, # Different seed
+                n_samples=test_size, noise_level=noise_level, seed=user_seed + 1, 
                 model_type=model_type, min_size_sqm=int(min_feature_val), max_size_sqm=int(max_feature_val)
             )
 
         if X_test is None or X_test.size == 0 or y_test is None or y_test.size == 0:
             st.warning("Test data is not available for evaluation.")
-            return
+            st.stop()
+
 
         y_test_pred = model.predict(X_test)
         test_mse_for_ratio = mean_squared_error(y_test, y_test_pred)
-        test_rmse = np.sqrt(test_mse_for_ratio)
+        test_rmse = np.sqrt(test_mse_for_ratio) if test_mse_for_ratio >=0 else 0.0
         abs_test_errors = np.abs(y_test - y_test_pred)
-        min_abs_test_error = np.min(abs_test_errors) if abs_test_errors.size > 0 else 0
-        max_abs_test_error = np.max(abs_test_errors) if abs_test_errors.size > 0 else 0
+        min_abs_test_error = np.min(abs_test_errors) if abs_test_errors.size > 0 else 0.0
+        max_abs_test_error = np.max(abs_test_errors) if abs_test_errors.size > 0 else 0.0
         
         st.markdown("#### Test Performance Metrics")
         tc1, tc2, tc3, tc4 = st.columns(4)
-        tc1.metric(f"Test RMSE (in k{price_unit_raw})", f"{test_rmse/1000:.2f}")
-        tc2.metric(f"Min Abs Error (in k{price_unit_raw})", f"{min_abs_test_error/1000:.2f}")
-        tc3.metric(f"Max Abs Error (in k{price_unit_raw})", f"{max_abs_test_error/1000:.2f}")
-        
+        tc1.metric(f"Training RMSE (k{price_unit_raw})", f"{train_rmse/1000:.2f}") # train_rmse is from Section 2
+        tc2.metric(f"Test RMSE (k{price_unit_raw})", f"{test_rmse/1000:.2f}")
+        tc3.metric(f"Max Abs Error (k{price_unit_raw})", f"{max_abs_test_error/1000:.2f}")
+
         error_ratio_mse = (test_mse_for_ratio / train_mse_for_ratio) if train_mse_for_ratio > 1e-12 else float('inf')
         tc4.metric("Test/Train MSE Ratio", f"{error_ratio_mse:.2f}" if error_ratio_mse != float('inf') else "Inf (Train MSE near zero)")
         
-        # Test data plot
         fig_test_plot = go.Figure()
         fig_test_plot.add_trace(go.Scatter(x=X_test.flatten(), y=y_test, mode='markers', name='Test Data', marker=dict(color='purple')))
         
-        X_combined_min = min(np.min(X_train) if X_train.size >0 else min_feature_val, np.min(X_test) if X_test.size >0 else min_feature_val)
-        X_combined_max = max(np.max(X_train) if X_train.size >0 else max_feature_val, np.max(X_test)if X_test.size >0 else max_feature_val)
-        if X_combined_min == X_combined_max: X_combined_max = X_combined_min + 1
+        # Determine combined range for smooth plot
+        X_combined_min_val = min_feature_val # Default to overall min
+        X_combined_max_val = max_feature_val # Default to overall max
 
-        X_smooth_test_viz = np.linspace(X_combined_min, X_combined_max, 300).reshape(-1, 1)
+        if X_train is not None and X_train.size > 0 and X_test is not None and X_test.size > 0:
+            X_combined_min_val = min(np.min(X_train), np.min(X_test))
+            X_combined_max_val = max(np.max(X_train), np.max(X_test))
+        elif X_test is not None and X_test.size > 0:
+            X_combined_min_val = np.min(X_test)
+            X_combined_max_val = np.max(X_test)
+        elif X_train is not None and X_train.size > 0:
+            X_combined_min_val = np.min(X_train)
+            X_combined_max_val = np.max(X_train)
+        
+        if X_combined_min_val == X_combined_max_val: X_combined_max_val = X_combined_min_val + 1
+
+        X_smooth_test_viz = np.linspace(X_combined_min_val, X_combined_max_val, 300).reshape(-1, 1)
         y_smooth_test_viz = model.predict(X_smooth_test_viz)
         fig_test_plot.add_trace(go.Scatter(x=X_smooth_test_viz.flatten(), y=y_smooth_test_viz.flatten(), mode='lines', name='Model Prediction', line=dict(color='red', width=2)))
 
         if model_type != "real":
-            X_for_true_func_plot_test = np.concatenate((X_train, X_test)) if X_train is not None and X_test is not None else (X_test if X_test is not None else X_train)
-            X_true_func_test_viz, y_true_func_test_viz = get_true_function_visualization_points(X_for_true_func_plot_test, model_type, int(min_feature_val), int(max_feature_val))
+            # For synthetic, plot true function over the combined range
+            X_for_true_func_plot_test = np.array([[X_combined_min_val], [X_combined_max_val]]) # Use range for get_true_function
+            X_true_func_test_viz, y_true_func_test_viz = get_true_function_visualization_points(
+                X_for_true_func_plot_test, model_type, int(min_feature_val), int(max_feature_val)
+            )
             if X_true_func_test_viz.size > 0 :
                 fig_test_plot.add_trace(go.Scatter(x=X_true_func_test_viz.flatten(), y=y_true_func_test_viz.flatten(), mode='lines', name='True Underlying Function', line=dict(color='green', dash='dash', width=2)))
         
-        y_data_for_test_range = y_test
-        if y_smooth_test_viz.size > 0: y_data_for_test_range = np.concatenate((y_data_for_test_range, y_smooth_test_viz))
-        test_plot_y_min = 0
-        test_plot_y_max = np.max(y_data_for_test_range) * 1.1 if y_data_for_test_range.size > 0 else 1000
+        y_data_for_test_range_plot = y_test if y_test is not None else np.array([])
+        if y_smooth_test_viz.size > 0: y_data_for_test_range_plot = np.concatenate((y_data_for_test_range_plot, y_smooth_test_viz.flatten()))
+        if y_true_test_points is not None and model_type != "real" and y_true_func_test_viz.size > 0 : # Add true function points to range if synthetic
+            y_data_for_test_range_plot = np.concatenate((y_data_for_test_range_plot, y_true_func_test_viz.flatten()))
+
+        test_plot_y_min_val = 0
+        test_plot_y_max_val = np.max(y_data_for_test_range_plot) * 1.1 if y_data_for_test_range_plot.size > 0 else 1000
 
         fig_test_plot.update_layout(height=400, title="Test Data vs. Model Prediction",
                                xaxis_title=f"House Size ({unit_label})", yaxis_title=f"House Price ({price_unit_raw})",
-                               yaxis_range=[test_plot_y_min, test_plot_y_max])
+                               yaxis_range=[test_plot_y_min_val, test_plot_y_max_val])
         st.plotly_chart(fig_test_plot, use_container_width=True)
         
-        # --- Diagnosis Section ---
-        st.markdown("#### Interpreting Model Performance: Diagnosis")
+        st.markdown("#### Interpreting Model Performance:")
         textual_diagnosis = ""
-        underlying_is_complex = model_type in ["inverse", "sinusoidal"] # Real data is also complex
+        underlying_is_complex = model_type in ["inverse", "sinusoidal", "real"] # Real data is also complex
 
-        if polynomial_degree == 1 and underlying_is_complex:
+        if polynomial_degree == 1 and underlying_is_complex and train_rmse > (0.2 * (np.mean(y_train) if y_train is not None and y_train.size >0 else 1)): # Added condition for high train_rmse
             textual_diagnosis = (
                 f"**Diagnosis: Likely High Bias (Underfitting)**\n\n"
-                f"Your model is a straight line (degree {polynomial_degree}), but the selected '{model_type_display[model_type]}' data has a more complex, non-linear underlying pattern. "
-                f"Consequently, the model is too simple to capture these nuances. This often results in significant errors on both the training data (RMSE: {train_rmse/1000:.2f}k{price_unit_raw}) "
-                f"and, more importantly, on unseen test data (RMSE: {test_rmse/1000:.2f}k{price_unit_raw}).\n\n"
-                f"In broader AI, underfitting occurs when a model is not powerful enough for the task, like using a basic logistic regression for complex image recognition. "
-                f"The model fails to learn the true signals from the data, leading to poor generalization.\n\n"
-                f"**Recommendation**: Increase the model complexity by choosing a higher polynomial degree. This will give the model more flexibility to fit the true data relationship."
+                f"Your model is a straight line (degree {polynomial_degree}), but the data has a more complex pattern. "
+                f"The model is too simple to capture these nuances, resulting in significant errors on both training and test data.\n\n"
+                f"**Recommendation**: Increase the model complexity by choosing a higher polynomial degree."
             )
             st.error(textual_diagnosis)
-        elif error_ratio_mse > 3.0 and polynomial_degree > (2 if not underlying_is_complex else 4) : # Heuristic: higher degree and large error ratio
+            
+        elif error_ratio_mse > 3.0 and polynomial_degree > (3 if not underlying_is_complex else 5) and test_rmse > (0.1 * (np.mean(y_test) if y_test is not None and y_test.size > 0 else 1)): # Added condition for high test_rmse
             textual_diagnosis = (
                 f"**Diagnosis: Likely High Variance (Overfitting)**\n\n"
-                f"The model, with a polynomial degree of {polynomial_degree}, appears to be overly complex for the amount or nature of the training data. "
-                f"While it might fit the training data reasonably well (Training RMSE: {train_rmse/1000:.2f}k{price_unit_raw}), its performance on unseen test data is substantially worse "
-                f"(Test RMSE: {test_rmse/1000:.2f}k{price_unit_raw}). The Test/Train MSE ratio of {error_ratio_mse:.2f} highlights this gap.\n\n"
-                f"This suggests the model has learned the noise and specific quirks of your training set, rather than the general underlying pattern. In AI, this is like a system that memorizes its training examples but cannot handle slight variations or new scenarios. It lacks true generalization, which is crucial for robust AI systems, especially in safety-critical applications where unexpected inputs can occur.\n\n"
-                f"**Recommendation**: Reduce model complexity (lower the polynomial degree). Alternatively, gathering more diverse training data or employing regularization techniques (not covered in this basic module) could also help mitigate overfitting."
+                f"The model (degree {polynomial_degree}) appears overly complex for the training data. "
+                f"While it may fit the training data well (low Training RMSE), its performance on unseen test data is substantially worse (high Test RMSE and Test/Train Ratio > 3). "
+                f"The model has likely learned noise and specific quirks from the training set rather than the general underlying pattern.\n\n"
+                f"**Recommendation**: Reduce model complexity (lower polynomial degree), gather more diverse training data if possible, or consider regularization techniques (not covered in this module)."
             )
             st.warning(textual_diagnosis)
-        elif test_rmse < (0.05 * (np.mean(y_test) if y_test is not None and y_test.size >0 else (train_rmse if train_rmse >0 else 1)) ) and model_type != "real" and noise_level < 0.05: # Very low test error on low-noise synthetic
-             textual_diagnosis = (
+            
+        elif test_rmse < (0.05 * (np.mean(y_test) if y_test is not None and y_test.size >0 else (train_rmse if train_rmse >0 else 1))) and model_type != "real" and noise_level < 0.05:
+            textual_diagnosis = (
                 f"**Diagnosis: Excellent Fit on Low-Noise Data**\n\n"
-                f"The model demonstrates very low error on both training (RMSE: {train_rmse/1000:.2f}k{price_unit_raw}) and test sets (RMSE: {test_rmse/1000:.2f}k{price_unit_raw}). "
-                f"For this synthetic data with low or no noise, this indicates that the model's complexity (degree {polynomial_degree}) is well-suited to capturing the true underlying function. "
-                f"The Test/Train MSE ratio of {error_ratio_mse:.2f} is also close to 1, indicating good generalization.\n\n"
-                f"This is an ideal scenario, often achievable when the true data generating process is known and noise is minimal. However, achieving such perfect alignment is rare with real-world data, which is typically much noisier and more complex."
-             )
-             st.success(textual_diagnosis)
-        else:
+                f"The model demonstrates very low error on both training and test sets (Test RMSE is less than 5% of the average test price). "
+                f"For this synthetic data with low noise, this indicates that the model's complexity (degree {polynomial_degree}) "
+                f"is well-suited to capturing the true underlying function, and it generalizes well."
+            )
+            st.success(textual_diagnosis)
+            
+        else: # General case for balanced or other scenarios
             textual_diagnosis = (
                 f"**Diagnosis: Evaluating the Balance**\n\n"
-                f"Your model (degree {polynomial_degree}) shows a Training RMSE of {train_rmse/1000:.2f}k{price_unit_raw} and a Test RMSE of {test_rmse/1000:.2f}k{price_unit_raw}. "
-                f"The Test/Train MSE ratio is {error_ratio_mse:.2f}. \n\n"
-                f"Here's how to interpret this: \n"
-                f"- If the Test RMSE is relatively low and not drastically higher than the Training RMSE, your model might have found a reasonable balance between bias and variance. This is often the goal in practical AI applications – a model that generalizes well, even if not perfectly.\n"
-                f"- If both errors are high, the model might still be too simple (underfitting) for a very complex true pattern, or the inherent noise level in the data makes high accuracy impossible (the irreducible error is large).\n"
-                f"- If the Test RMSE is significantly higher than Training RMSE (e.g., ratio > 2-3), it's leaning towards overfitting, even if not flagged by the stricter rule above.\n\n"
-                f"The 'best' model complexity is the one that yields the lowest error on *unseen test data*. Continuously monitor this as you adjust complexity. Achieving this balance is a core challenge in developing reliable AI, ensuring models are not just good on paper (training scores) but effective in real-world deployment."
+                f"Your model's performance (Degree {polynomial_degree}): Training RMSE: {train_rmse/1000:.2f}k, Test RMSE: {test_rmse/1000:.2f}k, Test/Train MSE Ratio: {error_ratio_mse:.2f}.\n\n"
+                f"- A Test/Train MSE ratio near 1.0 and low Test RMSE suggests good generalization.\n"
+                f"- If both Training and Test RMSE are high, the model might still be too simple (underfitting) for the underlying data complexity, even if the ratio is good.\n"
+                f"- If the Test RMSE is significantly higher than Training RMSE (e.g., ratio > 2-3), it might be overfitting, especially if Training RMSE is very low.\n"
+                f"- If the true data is very noisy (high `noise_level` for synthetic, or inherently for real data), even an optimal model will have some irreducible error reflected in both RMSE values.\n\n"
+                f"The 'best' model complexity aims for the lowest possible Test RMSE, indicating good predictive power on unseen data. Consider the interplay of model complexity, data noise, and the amount of training data."
             )
             st.info(textual_diagnosis)
+
 
     # --- Section 5: Key Takeaways ---
     st.header("💡 5. Core Ideas & Takeaways")

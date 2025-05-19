@@ -1,7 +1,7 @@
 import streamlit as st
 
 def show_module4():
-    st.title("Module 4: Red Teaming LLMs")
+    st.title("Module 3: Red Teaming LLMs")
     
     st.markdown("""
     ## Understanding Red Teaming for Large Language Models

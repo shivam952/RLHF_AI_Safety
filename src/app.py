@@ -17,9 +17,9 @@ def main():
     PAGES = {
         "Home": show_home,
         "Module 1: Bias and Variance": show_module1,
-        "Module 2: Overfitting and Shortcut Learning": show_module2,
-        "Module 3: Robustness of AI Models": show_module3,
-        "Module 4: Red Teaming LLMs": show_module4,
+        # "Module 2: Overfitting and Shortcut Learning": show_module2,
+        "Module 2: Robustness of AI Models": show_module3,
+        "Module 3: Red Teaming LLMs": show_module4,
     }
     
     # Sidebar for navigation
