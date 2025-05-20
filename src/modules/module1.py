@@ -2,7 +2,6 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-# from plotly.subplots import make_subplots # Not used, can be removed
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
 from sklearn.pipeline import make_pipeline
@@ -18,8 +17,8 @@ def generate_housing_data(
     noise_level: float = 0.1,
     seed: int = 42,
     model_type: str = "quadratic",
-    min_size_sqm: int = 50, # Renamed for clarity
-    max_size_sqm: int = 250  # Renamed for clarity
+    min_size_sqm: int = 50,
+    max_size_sqm: int = 250 
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     np.random.seed(seed)
     X = np.random.uniform(min_size_sqm, max_size_sqm, (n_samples, 1))
@@ -341,7 +340,7 @@ def show_module1():
 
         model = make_pipeline(
             PolynomialFeatures(degree=polynomial_degree, include_bias=True),
-            LinearRegression(fit_intercept=False)
+            LinearRegression()
         )
         
         fit_successful = False
