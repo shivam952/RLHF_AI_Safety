@@ -99,7 +99,13 @@ def load_real_housing_data():
         st.error(f"Error loading housing data: {e}")
         return np.array([]).reshape(-1, 1), np.array([]), np.array([])
 
-def get_true_function_visualization_points(X_data_range: np.ndarray, model_type: str, min_size: int, max_size: int):
+def get_true_function_visualization_points(
+    X_data_range: np.ndarray, 
+    model_type: str, 
+    min_size: int, 
+    max_size: int,
+    curvature_strength: float = 2.0  # Add the curvature_strength parameter
+):
     if X_data_range is None or X_data_range.size == 0:
         return np.array([]), np.array([])
     
@@ -113,7 +119,14 @@ def get_true_function_visualization_points(X_data_range: np.ndarray, model_type:
     if model_type == "real":
         return np.array([]), np.array([])
         
-    y_true_smooth = calculate_true_prices(X_smooth, model_type, min_size, max_size)
+    # Pass the curvature_strength parameter to calculate_true_prices
+    y_true_smooth = calculate_true_prices(
+        X_smooth, 
+        model_type, 
+        min_size, 
+        max_size, 
+        curvature_strength=curvature_strength
+    )
     return X_smooth, y_true_smooth
 
 # --- Helper function for game's random size generation ---
@@ -156,10 +169,7 @@ def _get_new_random_game_size(
     else:
         # Use a different random generator for the game
         rng = np.random.default_rng()
-        value = float(rng.uniform(current_min_bound, current_max_bound))
-        print(f"Generated random size for game: {value} (min: {current_min_bound}, max: {current_max_bound})")
-        return value
-
+        return float(rng.uniform(current_min_bound, current_max_bound))
 
 # --- Main Application ---
 def show_module1():
@@ -837,7 +847,7 @@ def show_module1():
             # For synthetic, plot true function over the combined range
             X_for_true_func_plot_test = np.array([[X_combined_min_val], [X_combined_max_val]]) # Use range for get_true_function
             X_true_func_test_viz, y_true_func_test_viz = get_true_function_visualization_points(
-                X_for_true_func_plot_test, model_type, int(min_feature_val), int(max_feature_val)
+                X_for_true_func_plot_test, model_type, int(min_feature_val), int(max_feature_val), curvature_strength=curvature_strength
             )
             if X_true_func_test_viz.size > 0 :
                 fig_test_plot.add_trace(go.Scatter(x=X_true_func_test_viz.flatten(), y=y_true_func_test_viz.flatten(), mode='lines', name='True Underlying Function', line=dict(color='green', dash='dash', width=2)))
@@ -855,49 +865,70 @@ def show_module1():
                                yaxis_range=[test_plot_y_min_val, test_plot_y_max_val])
         st.plotly_chart(fig_test_plot, use_container_width=True)
         
-        st.markdown("#### Interpreting Model Performance:")
-        textual_diagnosis = ""
-        underlying_is_complex = model_type in ["inverse", "sinusoidal", "real"] # Real data is also complex
-
-        if polynomial_degree == 1 and underlying_is_complex and train_rmse > (0.2 * (np.mean(y_train) if y_train is not None and y_train.size >0 else 1)): # Added condition for high train_rmse
-            textual_diagnosis = (
-                f"**Diagnosis: Likely High Bias (Underfitting)**\n\n"
-                f"Your model is a straight line (degree {polynomial_degree}), but the data has a more complex pattern. "
-                f"The model is too simple to capture these nuances, resulting in significant errors on both training and test data.\n\n"
-                f"**Recommendation**: Increase the model complexity by choosing a higher polynomial degree."
-            )
-            st.error(textual_diagnosis)
+        # This doesn't really work comment it out.
+        # st.markdown("#### Interpreting Model Performance:")
+        # textual_diagnosis = ""
+        # underlying_is_complex = model_type in ["inverse", "sinusoidal", "real"] # Real data is also complex
+        
+        # # Simple rules of thumb for bias and variance
+        # train_mean = np.mean(y_train) if y_train is not None and y_train.size > 0 else 1
+        # test_mean = np.mean(y_test) if y_test is not None and y_test.size > 0 else train_mean
+        
+        # # High bias detection: Model too simple (degree < ideal for data type)
+        # high_bias = polynomial_degree < (2 if underlying_is_complex else 1)
+        
+        # # High variance detection: Model too complex (degree > needed)
+        # # For complex data, we allow higher degree before calling it high variance
+        # high_degree_threshold = 4 if underlying_is_complex else 2
+        # high_variance = (polynomial_degree > high_degree_threshold and 
+        #                  error_ratio_mse > 2.0 and  # Test error much higher than training
+        #                  train_rmse < 0.1 * train_mean)  # Low training error but high test error
+        
+        # # Excellent fit: low error on both train and test
+        # excellent_fit = (test_rmse < 0.05 * test_mean and 
+        #                 train_rmse < 0.05 * train_mean and
+        #                 error_ratio_mse < 1.5 and
+        #                 model_type != "real" and 
+        #                 noise_level < 0.05)
+        
+        # if high_bias:
+        #     st.warning("""
+        #     **High Bias (Underfitting) Alert!**
             
-        elif error_ratio_mse > 3.0 and polynomial_degree > (3 if not underlying_is_complex else 5) and test_rmse > (0.1 * (np.mean(y_test) if y_test is not None and y_test.size > 0 else 1)): # Added condition for high test_rmse
-            textual_diagnosis = (
-                f"**Diagnosis: Likely High Variance (Overfitting)**\n\n"
-                f"The model (degree {polynomial_degree}) appears overly complex for the training data. "
-                f"While it may fit the training data well (low Training RMSE), its performance on unseen test data is substantially worse (high Test RMSE and Test/Train Ratio > 3). "
-                f"The model has likely learned noise and specific quirks from the training set rather than the general underlying pattern.\n\n"
-                f"**Recommendation**: Reduce model complexity (lower polynomial degree), gather more diverse training data if possible, or consider regularization techniques (not covered in this module)."
-            )
-            st.warning(textual_diagnosis)
+        #     Both training and test errors are high, indicating that the model is too simple
+        #     to capture the underlying pattern in the data.
             
-        elif test_rmse < (0.05 * (np.mean(y_test) if y_test is not None and y_test.size >0 else (train_rmse if train_rmse >0 else 1))) and model_type != "real" and noise_level < 0.05:
-            textual_diagnosis = (
-                f"**Diagnosis: Excellent Fit on Low-Noise Data**\n\n"
-                f"The model demonstrates very low error on both training and test sets (Test RMSE is less than 5% of the average test price). "
-                f"For this synthetic data with low noise, this indicates that the model's complexity (degree {polynomial_degree}) "
-                f"is well-suited to capturing the true underlying function, and it generalizes well."
-            )
-            st.success(textual_diagnosis)
+        #     **Recommendation**: Increase model complexity to better fit the data.
+        #     """)
             
-        else: # General case for balanced or other scenarios
-            textual_diagnosis = (
-                f"**Diagnosis: Evaluating the Balance**\n\n"
-                f"Your model's performance (Degree {polynomial_degree}): Training RMSE: {train_rmse/1000:.2f}k, Test RMSE: {test_rmse/1000:.2f}k, Test/Train MSE Ratio: {error_ratio_mse:.2f}.\n\n"
-                f"- A Test/Train MSE ratio near 1.0 and low Test RMSE suggests good generalization.\n"
-                f"- If both Training and Test RMSE are high, the model might still be too simple (underfitting) for the underlying data complexity, even if the ratio is good.\n"
-                f"- If the Test RMSE is significantly higher than Training RMSE (e.g., ratio > 2-3), it might be overfitting, especially if Training RMSE is very low.\n"
-                f"- If the true data is very noisy (high `noise_level` for synthetic, or inherently for real data), even an optimal model will have some irreducible error reflected in both RMSE values.\n\n"
-                f"The 'best' model complexity aims for the lowest possible Test RMSE, indicating good predictive power on unseen data. Consider the interplay of model complexity, data noise, and the amount of training data."
-            )
-            st.info(textual_diagnosis)
+        # elif high_variance:
+        #     st.warning("""
+        #     **High Variance (Overfitting) Alert!**
+            
+        #     The test error is much higher than the training error, indicating that the model
+        #     is fitting to noise in the training data rather than the underlying pattern.
+            
+        #     **Recommendation**: Reduce model complexity to improve generalization.
+        #     """)
+            
+        # elif excellent_fit:
+        #     textual_diagnosis = (
+        #         f"**Diagnosis: Excellent Fit on Low-Noise Data**\n\n"
+        #         f"The model demonstrates very low error on both training and test sets (Test RMSE is less than 5% of the average test price). "
+        #         f"For this synthetic data with low noise, this indicates that the model's complexity (degree {polynomial_degree}) "
+        #         f"is well-suited to capturing the true underlying function, and it generalizes well."
+        #     )
+        #     st.success(textual_diagnosis)
+            
+        # else: # General case for balanced or other scenarios
+        #     st.success("""
+        #     **Good Balance!**
+            
+        #     The model has a good balance between bias and variance, with similar error rates
+        #     on both training and test data.
+            
+        #     **Recommendation**: This model complexity seems appropriate for the data.
+        #     """)
 
 
     # --- Section 5: Key Takeaways ---
