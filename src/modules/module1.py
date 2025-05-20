@@ -12,52 +12,78 @@ from .utils import get_data_path
 DATA_PATH = get_data_path()
 
 # --- Data Generation and Loading ---
+def calculate_true_prices(
+    X_values: np.ndarray, 
+    model_type: str, 
+    min_val: int, 
+    max_val: int, 
+    base_price_per_unit: float = 2000.0,
+    curvature_strength: float = 2.0  # New parameter to control curve intensity
+) -> np.ndarray:
+    """Calculates true prices for given X_values based on model_type."""
+    # Ensure X_values is 2D if it's a single point for prediction game
+    X_values = np.array(X_values).reshape(-1, 1)
+    y_true = np.zeros(X_values.shape[0])
+    
+    # Normalize sizes for consistent behavior across different size ranges
+    normalized_size = (X_values - min_val) / (max_val - min_val)
+    
+    if model_type == "quadratic":
+        # Enhanced quadratic model with adjustable curvature
+        quadratic_term = np.power(normalized_size[:, 0], curvature_strength)
+        y_true = base_price_per_unit * X_values[:, 0] * (1 + 2 * quadratic_term)
+    
+    elif model_type == "inverse":
+        # Enhanced inverse model with stronger diminishing returns
+        safe_X_term = np.maximum(X_values[:, 0] / 100, 1e-6)
+        diminishing_factor = np.power(safe_X_term, 0.5 / curvature_strength)
+        y_true = base_price_per_unit * X_values[:, 0] / diminishing_factor
+    
+    elif model_type == "sinusoidal":
+        # Enhanced sinusoidal model with more pronounced waves
+        safe_normalized_size = np.maximum(normalized_size[:, 0], 1e-6)
+        base_curve = base_price_per_unit * X_values[:, 0] * np.power(safe_normalized_size, 0.75)
+        sinusoidal_variation = (0.3 * curvature_strength) * base_curve * np.sin(np.pi * 6 * normalized_size[:, 0])
+        y_true = base_curve + sinusoidal_variation
+    
+    return np.maximum(y_true, 0)  # Ensure non-negative prices
+
 def generate_housing_data(
     n_samples: int = 100,
     noise_level: float = 0.1,
     seed: int = 42,
     model_type: str = "quadratic",
     min_size_sqm: int = 50,
-    max_size_sqm: int = 250 
+    max_size_sqm: int = 250,
+    proportional_noise: bool = True,  # New parameter to control noise scaling
+    curvature_strength: float = 2.0   # Controls curve intensity
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     np.random.seed(seed)
     X = np.random.uniform(min_size_sqm, max_size_sqm, (n_samples, 1))
     
-    # True price calculation delegated to a helper
-    y_true_values = calculate_true_prices(X, model_type, min_size_sqm, max_size_sqm)
+    # True price calculation with adjustable curvature
+    y_true_values = calculate_true_prices(
+        X, model_type, min_size_sqm, max_size_sqm, 
+        curvature_strength=curvature_strength
+    )
     
     if noise_level > 0:
-        noise_std_dev_elementwise = noise_level * np.abs(y_true_values)
-        noise = np.random.normal(loc=0, scale=noise_std_dev_elementwise, size=n_samples)
+        if proportional_noise:
+            # Noise scales with true values
+            noise_std_dev_elementwise = noise_level * np.abs(y_true_values)
+            noise = np.random.normal(loc=0, scale=noise_std_dev_elementwise, size=n_samples)
+        else:
+            # Constant noise level across all sizes
+            avg_price = np.mean(y_true_values)
+            constant_noise_level = noise_level * avg_price
+            noise = np.random.normal(loc=0, scale=constant_noise_level, size=n_samples)
     else:
         noise = np.zeros(n_samples)
+        
     y_noisy = y_true_values + noise
-    y_noisy = np.maximum(y_noisy, 0) # Ensure no negative prices
+    y_noisy = np.maximum(y_noisy, 0)  # Ensure no negative prices
     
     return X, y_noisy, y_true_values
-
-def calculate_true_prices(X_values: np.ndarray, model_type: str, min_val: int, max_val: int, base_price_per_unit: float = 2000.0) -> np.ndarray:
-    """Calculates true prices for given X_values based on model_type."""
-    # Ensure X_values is 2D if it's a single point for prediction game
-    X_values = np.array(X_values).reshape(-1, 1)
-    y_true = np.zeros(X_values.shape[0])
-
-    if model_type == "quadratic":
-        normalized_size = (X_values - min_val) / (max_val - min_val)
-        y_true = base_price_per_unit * X_values[:, 0] * (1 + normalized_size[:, 0])
-    elif model_type == "inverse":
-        # Adding small epsilon to prevent division by zero or sqrt of negative if X_values can be 0 or close.
-        safe_X_term = np.maximum(X_values[:, 0] / 100, 1e-6)
-        y_true = base_price_per_unit * X_values[:, 0] / np.sqrt(safe_X_term)
-    elif model_type == "sinusoidal":
-        normalized_size = (X_values - min_val) / (max_val - min_val)
-        # Adding small epsilon for sqrt
-        safe_normalized_size = np.maximum(normalized_size[:, 0], 1e-6)
-        base_curve = base_price_per_unit * X_values[:, 0] * np.sqrt(safe_normalized_size)
-        sinusoidal_variation = 0.2 * base_curve * np.sin(np.pi * 4 * normalized_size[:, 0])
-        y_true = base_curve + sinusoidal_variation
-    
-    return np.maximum(y_true, 0) # Ensure non-negative
 
 def load_real_housing_data():
     try:
@@ -272,22 +298,37 @@ def show_module1():
             # Define min/max size based on synthetic data, real data will have its own range.
             min_feature_val, max_feature_val = 50.0, 250.0 # Default for synthetic size (use float)
             
-            n_samples = st.slider(
-                "Number of Training Data Points", 
-                min_value=2, max_value=200, value=50,
-                help="More data can help, but real-world data is often limited or costly."
-            )
 
-        with col2:
             if model_type == "real":
                 noise_level = 0.0 
                 st.caption("Noise level is for synthetic data. Real data has inherent noise.")
+                proportional_noise = False
+                curvature_strength = 1.0
             else:
                 noise_level = st.slider(
                     "Noise Level (for synthetic data)", 
                     min_value=0.0, max_value=0.8, value=0.1, step=0.01,
                     help="Standard deviation of noise as a fraction of the true price (e.g., 0.1 = 10% noise). Set to 0 for no noise."
                 )
+                
+                proportional_noise = st.checkbox(
+                    "Proportional Noise", 
+                    value=True,
+                    help="If checked, noise scales with true prices. If unchecked, constant noise across all sizes."
+                )
+                
+                curvature_strength = st.slider(
+                    "Curve Intensity", 
+                    min_value=0.5, max_value=5.0, value=2.0, step=0.1,
+                    help="Controls how pronounced the curve is. Higher values create more dramatic curves."
+                )
+
+        with col2:
+            n_samples = st.slider(
+                "Number of Training Data Points", 
+                min_value=2, max_value=200, value=50,
+                help="More data can help, but real-world data is often limited or costly."
+            )
 
             max_allowed_degree_for_samples = n_samples - 1 if n_samples > 0 else 0 # Ensure positive
             
@@ -306,6 +347,7 @@ def show_module1():
                     value=1, # Default to 1
                     help=f"Degree of the polynomial. Max sensible for {n_samples} samples: {max_allowed_degree_for_samples} (UI capped at {slider_max_degree})."
                 )
+            
         
         X_train, y_train, y_true_train_points = None, None, None
         unit_label, price_unit_raw = "sq m", "€" 
@@ -329,8 +371,14 @@ def show_module1():
                 st.warning(f"Requested {n_samples} samples, but real dataset only has {len(X_train_full)}. Using all available.")
         else:
             X_train, y_train, y_true_train_points = generate_housing_data(
-                n_samples=n_samples, noise_level=noise_level, seed=user_seed, 
-                model_type=model_type, min_size_sqm=int(min_feature_val), max_size_sqm=int(max_feature_val)
+                n_samples=n_samples, 
+                noise_level=noise_level, 
+                seed=user_seed, 
+                model_type=model_type, 
+                min_size_sqm=int(min_feature_val), 
+                max_size_sqm=int(max_feature_val),
+                proportional_noise=proportional_noise,
+                curvature_strength=curvature_strength
             )
         
         # model = make_pipeline(
@@ -736,7 +784,9 @@ def show_module1():
             # Use the min_feature_val and max_feature_val from Section 2 context
             X_test, y_test, y_true_test_points = generate_housing_data(
                 n_samples=test_size, noise_level=noise_level, seed=user_seed + 1, 
-                model_type=model_type, min_size_sqm=int(min_feature_val), max_size_sqm=int(max_feature_val)
+                model_type=model_type, min_size_sqm=int(min_feature_val), max_size_sqm=int(max_feature_val),
+                proportional_noise=proportional_noise,
+                curvature_strength=curvature_strength
             )
 
         if X_test is None or X_test.size == 0 or y_test is None or y_test.size == 0:
