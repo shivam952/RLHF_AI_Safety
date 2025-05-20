@@ -30,7 +30,8 @@ def main():
         st.markdown("---")
         st.info(
             "AI Safety Workshop\n\n"
-            "Developed by [Duncan Eddy](https://duncaneddy.com/)."
+            "Developed by [Duncan Eddy](https://duncaneddy.com/).\n"
+            "Email: deddy@stanford.edu"
         )
     
     # Display the selected page

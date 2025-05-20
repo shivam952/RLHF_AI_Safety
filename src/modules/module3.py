@@ -134,7 +134,7 @@ def prepare_gtsrb_dataset(data_path_root: str):
                Returns (None, None, None, None) on failure.
     """
     train_transform = transforms.Compose([
-        transforms.Resize((32, 32)),
+        transforms.Resize((256, 256)),
         transforms.RandomRotation(10),
         transforms.RandomAffine(0, translate=(0.1, 0.1)),
         transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.1),
@@ -380,7 +380,7 @@ def show_module3():
             else:
                 if 'initial_samples_shown' not in st.session_state or not st.session_state.initial_samples_shown:
                     with st.spinner("Loading initial class samples (default 3 per class)..."):
-                        fig_auto = visualize_sample_images(st.session_state.viz_train_dataset, st.session_state.class_names, num_samples=3) # Default to 3 for speed
+                        fig_auto = visualize_sample_images(st.session_state.viz_train_dataset, st.session_state.class_names, num_samples=5)
                         if fig_auto: 
                             st.pyplot(fig_auto)
                         else: 
