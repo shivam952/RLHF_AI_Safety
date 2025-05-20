@@ -16,15 +16,16 @@ def show_home():
     Explore how models can fail due to underfitting (high bias) or overfitting (high variance)
     using interactive housing price prediction examples.
     
-    #### Module 2: Overfitting and Shortcut Learning
-    Understand how models can learn undesirable shortcuts or biases in data through an
-    interactive loan approval scenario.
-    
-    #### Module 3: Robustness of AI Models
+    #### Module 2: Robustness of AI Models
     Discover how AI models can be vulnerable to adversarial examples through interactive
     demonstrations with traffic sign classification.
     
-    #### Module 4: Red Teaming LLMs
+    #### Module 3: Red Teaming LLMs
     Learn about techniques to evaluate and test large language models to identify potential
     vulnerabilities and failure modes.
     """)
+
+    
+    # #### Module 2: Overfitting and Shortcut Learning
+    # Understand how models can learn undesirable shortcuts or biases in data through an
+    # interactive loan approval scenario.
