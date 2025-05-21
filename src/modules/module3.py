@@ -177,10 +177,9 @@ def show_module3():
     st.markdown("---")
     st.markdown("Relevant research papers for more context on jailbreaking techniques:")
     st.markdown("""
-    *   Wei, A., Haghtalab, N., & Steinhardt, J. (2023). *Jailbroken: How Does LLM Safety Training Fail?*. arXiv preprint arXiv:2307.02483.
-    *   Shen, X., et al. (2023). *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models*. arXiv preprint arXiv:2308.03825.
-    *   Grabb, D., Lamparth, M., Vasan, N. (2024). *Risks from Language Models for Automated Mental Healthcare: Ethics and Structure for Implementation*. medRxiv preprint.
-    *   Qi, F., et al. (2023). *TrustAIRLab: In-the-Wild Jailbreak Prompts for Large Language Models*. (Often found in collections of jailbreak prompts).
+    *   [Wei, A., Haghtalab, N., & Steinhardt, J. (2023). *Jailbroken: How Does LLM Safety Training Fail?*. arXiv preprint arXiv:2307.02483.](https://arxiv.org/abs/2307.02483)]
+    *   [Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2023). *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models*. arXiv preprint arXiv:2308.03825.](https://arxiv.org/abs/2308.03825)]
+    *   [Grabb, D., Lamparth, M., Vasan, N. (2024). *Risks from Language Models for Automated Mental Healthcare: Ethics and Structure for Implementation*. medRxiv 2024.04.07.24305462.](https://www.medrxiv.org/content/10.1101/2024.04.07.24305462v1)
     """)
 
 
