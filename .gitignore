@@ -16,3 +16,4 @@ __pycache__/
 # Data
 data/gtsrb/*
 data/gtsrb_torchvision/*
+data/saved_gtsrb_models/*
