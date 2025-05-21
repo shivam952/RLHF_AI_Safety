@@ -22,7 +22,11 @@ import datetime
 import json
 
 
-from .utils import get_data_path
+from .utils import get_data_path, get_time_string
+
+# Define GTSRB normalization constants globally
+GTSRB_MEAN = [0.3403, 0.3121, 0.3214]
+GTSRB_STD = [0.2724, 0.2608, 0.2669]
 
 DATA_PATH = get_data_path()
 SAVED_MODELS_ROOT_DIR = os.path.join(DATA_PATH, "saved_gtsrb_models")
@@ -74,7 +78,7 @@ class TrafficSignNet(nn.Module):
         x = self.pool(F.relu(self.conv1(x)))
         x = self.pool(F.relu(self.conv2(x)))
         x = self.pool(F.relu(self.conv3(x)))
-        x = x.view(-1, self.fc1_input_features)
+        x = x.view(-1, self.fc1_input_features) # This is where the error occurs if fc1_input_features doesn't match x's size
         x = F.relu(self.fc1(x))
         x = self.dropout(x)
         x = self.fc2(x)
@@ -99,14 +103,14 @@ def prepare_gtsrb_dataset(data_path_root: str, transform_config: dict, image_h: 
 
     train_transforms_list.extend([
         transforms.ToTensor(),
-        transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])
+        transforms.Normalize(mean=GTSRB_MEAN, std=GTSRB_STD) # Use global constants
     ])
     train_transform = transforms.Compose(train_transforms_list)
 
     test_transform = transforms.Compose([
         transforms.Resize((image_h, image_w)),
         transforms.ToTensor(),
-        transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])
+        transforms.Normalize(mean=GTSRB_MEAN, std=GTSRB_STD) # Use global constants
     ])
 
     viz_transform = transforms.Compose([
@@ -196,7 +200,6 @@ def get_random_image_for_class_optimized(
     if num_samples_for_class == 0:
         return None, -1, 0
     
-    # Create an independent random generator for sampling images
     if independent_rng:
         rng = np.random.default_rng()
         random_original_idx = rng.choice(class_specific_indices)
@@ -220,7 +223,7 @@ def display_top_k_class_examples(
         class_name = class_names_map.get(class_id, f"Unknown: {class_id}")
         with cols[i]:
             example_img_tensor, _, num_avail = get_random_image_for_class_optimized(
-                viz_train_dataset, viz_train_samples_by_class_indices, class_id
+                viz_train_dataset, viz_train_samples_by_class_indices, class_id, True # Use independent RNG
             )
             if example_img_tensor is not None:
                 img_display_np = example_img_tensor.permute(1, 2, 0).cpu().numpy()
@@ -245,7 +248,7 @@ def show_module2():
         "Set Master Random Seed", value=42, step=1, min_value=0,
         help="Controls random initialization for reproducibility across the module."
     )
-    set_random_seed(user_seed) # Called once at the start of the script execution
+    set_random_seed(user_seed)
 
     device_info = []
     if torch.cuda.is_available(): device_info.append(f"✅ CUDA (GPU) available: {torch.cuda.get_device_name(0)}\n")
@@ -260,13 +263,11 @@ def show_module2():
 
     st.title("Module 3: Robustness of AI Models & Adversarial Attacks")
 
-    # Initialize session state variables if not present
     if 'cfg_img_h' not in st.session_state: st.session_state.cfg_img_h = 32
     if 'cfg_img_w' not in st.session_state: st.session_state.cfg_img_w = 32
-    if 'model_img_h_prepared' not in st.session_state: st.session_state.model_img_h_prepared = 32 # Tracks size of *actually prepared* dataset
+    if 'model_img_h_prepared' not in st.session_state: st.session_state.model_img_h_prepared = 32
     if 'model_img_w_prepared' not in st.session_state: st.session_state.model_img_w_prepared = 32
     if 'datasets_prepared' not in st.session_state: st.session_state.datasets_prepared = False
-    # ... other session state initializations from original main block ...
     if 'model_trained_or_loaded' not in st.session_state: st.session_state.model_trained_or_loaded = False
     if 'loaded_model_name' not in st.session_state: st.session_state.loaded_model_name = None
     if 'training_history' not in st.session_state: st.session_state.training_history = {}
@@ -274,30 +275,24 @@ def show_module2():
     if 'adv_current_image_original_idx' not in st.session_state: st.session_state.adv_current_image_original_idx = -1 
     if 'adv_current_image_tuple' not in st.session_state: st.session_state.adv_current_image_tuple = None
     if 'adv_attack_class_cache' not in st.session_state: st.session_state.adv_attack_class_cache = None
+    if 'adv_image_dims_when_tuple_set' not in st.session_state: st.session_state.adv_image_dims_when_tuple_set = None # ADDED for fix
 
-
-    # --- Section 1: Dataset Preparation ---
     st.header("🔍 1. Dataset Preparation")
     dataset_path_root = os.path.join(DATA_PATH, 'gtsrb_torchvision')
     os.makedirs(dataset_path_root, exist_ok=True)
 
     with st.container(border=True):
         st.markdown("### The German Traffic Sign Recognition Benchmark (GTSRB)")
-        
         help_img_size = "Target resolution for images fed into the model. Affects model architecture and dataset preparation. Min 8x8 recommended for each dimension to work with 3 pooling layers."
-        
-        # UI for image size configuration
-        col_img_size1, col_img_size2 = st.columns(2)
+        col_img_size1, _ = st.columns(2)
         with col_img_size1:
-            ui_cfg_img_h = st.number_input("Image Height (pixels)", 8, 256, st.session_state.cfg_img_h, 4, key="ui_cfg_img_h_input", help=help_img_size)
-        with col_img_size2:
-            ui_cfg_img_w = st.number_input("Image Width (pixels)", 8, 256, st.session_state.cfg_img_w, 4, key="ui_cfg_img_w_input", help=help_img_size)
-
-        # Update session state for desired config size and check against prepared size
+            ui_cfg_img_h = st.number_input("Image Size (pixels)", 8, 256, st.session_state.cfg_img_h, 4, key="ui_cfg_img_h_input", help=help_img_size)
+            ui_cfg_img_w = ui_cfg_img_h
+       
         if ui_cfg_img_h != st.session_state.cfg_img_h or ui_cfg_img_w != st.session_state.cfg_img_w:
             st.session_state.cfg_img_h = ui_cfg_img_h
             st.session_state.cfg_img_w = ui_cfg_img_w
-            if st.session_state.datasets_prepared: # If dataset was already prepared with different size
+            if st.session_state.datasets_prepared:
                  if st.session_state.cfg_img_h != st.session_state.model_img_h_prepared or \
                     st.session_state.cfg_img_w != st.session_state.model_img_w_prepared:
                     st.session_state.datasets_prepared = False 
@@ -307,7 +302,6 @@ def show_module2():
              st.markdown(f"Current dataset images are **{st.session_state.model_img_h_prepared}x{st.session_state.model_img_w_prepared} pixels**. Configure additional transformations for the **training set**. Test set transformations are fixed (resize + normalize).")
         else:
              st.markdown(f"Images will be resized to **{st.session_state.cfg_img_h}x{st.session_state.cfg_img_w} pixels**. Configure additional transformations for the **training set**.")
-
 
         st.session_state.transform_use_rotation = st.checkbox("Apply Random Rotation", value=st.session_state.get('transform_use_rotation', False), key="tsf_rot_use", help="Randomly rotate training images by a few degrees.")
         if st.session_state.transform_use_rotation:
@@ -348,7 +342,6 @@ def show_module2():
         st.session_state.current_transform_config = current_transform_config
 
         if st.button("Prepare GTSRB Dataset with Current Settings", type="primary", key="prepare_dataset_btn"):
-            # Use the configured image sizes for preparation
             img_h_to_prepare = st.session_state.cfg_img_h
             img_w_to_prepare = st.session_state.cfg_img_w
             with st.spinner(f"Preparing dataset (images will be {img_h_to_prepare}x{img_w_to_prepare})... This may take minutes for first download."):
@@ -362,15 +355,15 @@ def show_module2():
                     st.session_state.class_names = class_names
                     st.session_state.viz_train_dataset = viz_train_dataset
                     st.session_state.datasets_prepared = True
-                    st.session_state.model_img_h_prepared = img_h_to_prepare # Store actual prepared size
+                    st.session_state.model_img_h_prepared = img_h_to_prepare
                     st.session_state.model_img_w_prepared = img_w_to_prepare
-                    st.session_state.initial_samples_shown = False # Force reshow samples if dataset changes
+                    st.session_state.initial_samples_shown = False
                     st.success(f"GTSRB dataset prepared successfully! Image size: {img_h_to_prepare}x{img_w_to_prepare}")
 
                     viz_train_labels = _get_dataset_labels(viz_train_dataset)
                     samples_by_class_viz_train = {}
                     for i, label_item in enumerate(viz_train_labels):
-                        label_item = int(label_item) # Ensure key is int
+                        label_item = int(label_item)
                         if label_item not in samples_by_class_viz_train: samples_by_class_viz_train[label_item] = []
                         samples_by_class_viz_train[label_item].append(i)
                     st.session_state.viz_train_samples_by_class_indices = samples_by_class_viz_train
@@ -384,7 +377,6 @@ def show_module2():
             st.markdown(f"**Test Set (GTSRB 'test'):** {len(st.session_state.test_dataset)} images.")
             st.markdown(f"**Number of classes:** {len(st.session_state.class_names)}")
 
-    # --- Section 1.5: Dataset Inspection ---
     if st.session_state.get('datasets_prepared'):
         st.header("🧐 1.5. Dataset Inspection")
         with st.container(border=True):
@@ -403,7 +395,6 @@ def show_module2():
                         fig_manual = visualize_sample_images(st.session_state.viz_train_dataset, st.session_state.class_names, num_samples=5)
                         if fig_manual: st.pyplot(fig_manual)
 
-    # --- Section 2: Model Management ---
     st.header("💾 2. Model Management")
     with st.container(border=True):
         st.markdown("### Load or Delete a Saved Model")
@@ -442,7 +433,7 @@ def show_module2():
                                     if cfg_img_h and cfg_img_w:
                                         load_img_h, load_img_w = cfg_img_h, cfg_img_w
                                         st.info(f"Model was trained with image size {load_img_h}x{load_img_w}. Using these dimensions for the loaded model.")
-                                    if loaded_num_classes_from_config != num_classes_from_map and loaded_num_classes_from_config != selected_model_info.get('num_classes'): # Check against dataset and filename
+                                    if loaded_num_classes_from_config != num_classes_from_map and loaded_num_classes_from_config != selected_model_info.get('num_classes'):
                                         st.warning(f"Config/Filename class mismatch: Model file suggests {selected_model_info.get('num_classes')} classes, config suggests {loaded_num_classes_from_config}, current dataset {num_classes_from_map}. Prioritizing filename/model state.")
                             except Exception as e_cfg_load: st.warning(f"Could not load full config from JSON: {e_cfg_load}. Using defaults/globals.")
                         
@@ -503,40 +494,46 @@ def show_module2():
                 epochs_ran = list(range(1, len(history['train_loss']) + 1))
                 fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=history['train_loss'], mode='lines+markers', name='Training Loss'))
                 fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=history['val_loss'], mode='lines+markers', name='Validation Loss'))
-                if 'train_acc' in history and history['train_acc']: fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=history['train_acc'], mode='lines+markers', name='Training Accuracy', yaxis='y2'))
-                if 'val_acc' in history and history['val_acc']: fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=history['val_acc'], mode='lines+markers', name='Validation Accuracy', yaxis='y2'))
-                fig_metrics.update_layout(title='Loaded/Current Training Metrics', xaxis_title='Epoch', yaxis_title='Loss', yaxis2=dict(title='Accuracy', overlaying='y', side='right', range=[0,1]), height=450)
+                if 'train_acc' in history and history['train_acc']: fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=[v*100.0 for v in history['train_acc']], mode='lines+markers', name='Training Accuracy', yaxis='y2'))
+                if 'val_acc' in history and history['val_acc']: fig_metrics.add_trace(go.Scatter(x=epochs_ran, y=[v*100.0 for v in history['val_acc']], mode='lines+markers', name='Validation Accuracy', yaxis='y2'))
+                fig_metrics.update_layout(title='Loaded/Current Training Metrics', xaxis_title='Epoch', yaxis_title='Loss', yaxis2=dict(title='Accuracy', overlaying='y', side='right', range=[0,100]), height=450, legend=dict(
+                    x=1.05,
+                    y=1,
+                    xanchor='left',
+                    yanchor='top'
+                ))
                 st.plotly_chart(fig_metrics, use_container_width=True)
 
-    # --- Section 3: Model Training ---
     st.header("🛠️ 3. Model Training")
     with st.container(border=True):
-        # Use model_img_h_prepared for training image size display
         st.markdown(f"### Train a New Traffic Sign Classifier (Input Image Size: {st.session_state.model_img_h_prepared}x{st.session_state.model_img_w_prepared})")
         if not st.session_state.get('datasets_prepared'):
             st.warning("Please prepare dataset (Section 1) before training.")
         else:
             col_train1, col_train2, col_train3 = st.columns(3)
             with col_train1:
-                num_epochs = st.slider("Epochs", 1, 50, 10, key="train_epochs")
-                train_val_split_percentage = st.slider("Training Set Percentage", 50, 95, 80, 5, key="train_val_split")
-                st.session_state.train_dropout_rate = st.slider("Model Dropout Rate", 0.0, 0.9, 0.5, 0.05, key="train_dropout")
+                num_epochs = st.slider("Epochs", 1, 50, 10, key="train_epochs", help="Number of complete passes through the training dataset.")
+                train_val_split_percentage = st.slider(
+                    "Training Set Percentage (from full 'train' split)", 10, 95, 75, 5, key="train_val_split",
+                    help="Percentage of the loaded 'train' dataset to use for training. The remainder will be used for validation during training."
+                )
+                st.session_state.train_dropout_rate = st.slider("Model Dropout Rate", 0.0, 0.9, 0.0, 0.01, format="%0.3f", key="train_dropout", help="Fraction of neurons to randomly drop during training to prevent overfitting.")
             with col_train2:
-                st.session_state.train_lr = st.number_input("Learning Rate", 0.00001, 0.1, 0.001, format="%.5f", key="train_lr_input") # Renamed key
-                st.session_state.train_optimizer_choice = st.selectbox("Optimizer", ["Adam", "SGD"], key="train_optim")
-                patience_epochs = st.number_input("Early Stop Patience (epochs)", 1, 20, 5, key="train_patience")
+                st.session_state.train_lr = st.number_input("Learning Rate", 0.00001, 0.1, 0.001, format="%.5f", help="Controls the step size during model weight updates.")
+                st.session_state.train_optimizer_choice = st.selectbox("Optimizer", ["SGD", "Adam"], key="train_optim", help="Algorithm used to update model weights (e.g., Adam, SGD).")
+                patience_epochs = st.number_input("Early Stop Patience (epochs)", 1, 20, 5, key="train_patience", help="Number of epochs with no improvement in validation loss before training stops.")
             with col_train3:
-                st.session_state.train_batch_size = st.select_slider("Batch Size", options=[16, 32, 64, 128, 256], value=64, key="train_batch")
-                st.session_state.train_weight_decay = st.number_input("Weight Decay (L2 Penalty)", 0.0, 0.1, 1e-4, format="%.5f", key="train_wd_input") # Renamed key
-                st.session_state.train_scheduler_choice = st.selectbox("LR Scheduler", ["ReduceLROnPlateau", "StepLR", "None"], key="train_sched")
+                st.session_state.train_batch_size = st.select_slider("Batch Size", options=[16, 32, 64, 128, 256], value=64, key="train_batch", help="Number of training samples processed before the model's weights are updated.")
+                st.session_state.train_weight_decay = st.number_input("Weight Decay (L2 Penalty)", 0.0, 0.1, 0.0, step=0.00001, format="%.5f", key="train_wd", help="Regularization term to prevent overfitting by penalizing large weights.")
+                st.session_state.train_scheduler_choice = st.selectbox("LR Scheduler", ["None", "ReduceLROnPlateau", "StepLR"], key="train_sched", help="Method to adjust the learning rate during training.")
 
             scheduler_params = {}
             if st.session_state.train_scheduler_choice == "ReduceLROnPlateau":
-                scheduler_params['plateau_factor'] = st.slider("Plateau Factor", 0.1, 0.9, 0.1, 0.05, key="sched_p_factor")
-                scheduler_params['plateau_patience'] = st.slider("Plateau Patience (LR scheduler)", 1, 10, 3, key="sched_p_patience")
+                scheduler_params['plateau_factor'] = st.slider("Plateau Factor", 0.1, 0.9, 0.1, 0.05, key="sched_p_factor", help="Factor by which learning rate will be reduced (new_lr = lr * factor).")
+                scheduler_params['plateau_patience'] = st.slider("Plateau Patience (for LR scheduler)", 1, 10, 3, key="sched_p_patience", help="Number of epochs with no improvement after which learning rate will be reduced.")
             elif st.session_state.train_scheduler_choice == "StepLR":
-                scheduler_params['step_size'] = st.number_input("StepLR Size (epochs)", 1, num_epochs, 5, key="sched_s_size")
-                scheduler_params['step_gamma'] = st.slider("StepLR Gamma", 0.1, 0.9, 0.1, 0.05, key="sched_s_gamma")
+                scheduler_params['step_size'] = st.number_input("StepLR Size (epochs)", 1, num_epochs, 5, key="sched_s_size", help="Period of learning rate decay (in epochs).")
+                scheduler_params['step_gamma'] = st.slider("StepLR Gamma", 0.1, 0.9, 0.1, 0.05, key="sched_s_gamma", help="Multiplicative factor of learning rate decay (new_lr = lr * gamma).")
             
             train_dataset_full = st.session_state.train_dataset_full
             class_names_map = st.session_state.class_names
@@ -556,7 +553,7 @@ def show_module2():
                     try:
                         model_instance_train = TrafficSignNet(
                             num_classes=len(class_names_map), dropout_rate=st.session_state.train_dropout_rate,
-                            image_h=st.session_state.model_img_h_prepared, image_w=st.session_state.model_img_w_prepared # Use prepared size
+                            image_h=st.session_state.model_img_h_prepared, image_w=st.session_state.model_img_w_prepared
                         ).to(device)
                     except ValueError as e_model_init_train: 
                         st.error(f"Error initializing model: {e_model_init_train}. Check image dimensions ({st.session_state.model_img_h_prepared}x{st.session_state.model_img_w_prepared})."); return 
@@ -594,7 +591,28 @@ def show_module2():
                         except Exception as e_save: st.error(f"Error saving: {e_save}")
             else: st.error(f"Calculated train size ({train_size}) or validation size ({val_size}) is zero. Adjust 'Training Set Percentage'.")
 
-    # --- Section 4: Model Evaluation ---
+            with st.expander("💡 Settings for Training a Robust Models"):
+                st.warning("It's a useful to experiment and learn what makes a robust classifier, but if you want to skip to trying to break a generally robust classifier you can use these settings:")
+                st.markdown("#### Recommended Settings")
+                st.markdown("""
+                **Data Settings:**
+                - **Image Size:** 32x32
+                - **Apply Random Rotation:** Yes (10 degrees)
+                - **Apply Random Translation (Affine):** Yes (0.1 fraction)
+                - **Apply Color Jitter:** Yes (Brightness: 0.2, Contrast: 0.2, Saturation: 0.2, Hue: 0.1)
+                            
+                **Training Settings:**
+                - **Epochs:** 10
+                - **Training Set Percentage:** 90%
+                - **Dropout Rate:** 0.5
+                - **Learning Rate:** 0.0001
+                - **Optimizer:** Adam
+                - **Batch Size:** 64
+                - **Early Stop Patience (epochs):** 5
+                - **Weight Decay (L2 Penalty):** 0.0001
+                - **LR Scheduler:** ReduceLROnPlateau (Factor: 0.1, Patience: 3)
+                """)
+
     st.header("📊 4. Model Evaluation")
     with st.container(border=True):
         st.markdown("### Evaluating the Model on Unseen Test Data")
@@ -607,7 +625,11 @@ def show_module2():
             temp_test_dataset_eval_loc = None
             if (eval_img_h != st.session_state.model_img_h_prepared or eval_img_w != st.session_state.model_img_w_prepared) and st.session_state.get('loaded_model_name'):
                 st.info(f"Evaluating loaded model with its original image size: {eval_img_h}x{eval_img_w}. Preparing a temporary test loader.")
-                temp_test_transform = transforms.Compose([transforms.Resize((eval_img_h, eval_img_w)), transforms.ToTensor(), transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])])
+                temp_test_transform = transforms.Compose([
+                    transforms.Resize((eval_img_h, eval_img_w)), 
+                    transforms.ToTensor(), 
+                    transforms.Normalize(mean=GTSRB_MEAN, std=GTSRB_STD) # Use global constants
+                ])
                 try: temp_test_dataset_eval_loc = datasets.GTSRB(root=dataset_path_root, split='test', download=False, transform=temp_test_transform)
                 except Exception as e_eval_ds_load: st.error(f"Could not load temporary test dataset for evaluation: {e_eval_ds_load}")
             else: temp_test_dataset_eval_loc = st.session_state.test_dataset
@@ -636,7 +658,6 @@ def show_module2():
                     cm_fig = plot_confusion_matrix(st.session_state.confusion_matrix_data, st.session_state.class_names, st.session_state.unique_cm_classes)
                     st.plotly_chart(cm_fig, use_container_width=True)
 
-    # --- Section 5: Adversarial Examples ---
     st.header("⚔️ 5. Adversarial Examples")
     with st.container(border=True):
         st.markdown("### Understanding Adversarial Examples")
@@ -649,15 +670,35 @@ def show_module2():
             adv_img_h = st.session_state.get('loaded_model_image_h', st.session_state.model_img_h_prepared)
             adv_img_w = st.session_state.get('loaded_model_image_w', st.session_state.model_img_w_prepared)
 
-            adv_test_transform = transforms.Compose([transforms.Resize((adv_img_h, adv_img_w)), transforms.ToTensor(), transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])])
-            adv_viz_test_transform = transforms.Compose([transforms.Resize((adv_img_h, adv_img_w)), transforms.ToTensor()])
+            # --- BEGIN FIX ---
+            # Check if active model dimensions for adversarial examples have changed.
+            # If so, mark the current base image as stale to force a refresh.
+            active_model_dims_for_adv = (adv_img_h, adv_img_w)
+            if st.session_state.adv_image_dims_when_tuple_set != active_model_dims_for_adv:
+                st.session_state.adv_current_image_original_idx = -1  # Mark current image as stale
+                st.session_state.pop('adv_current_image_tuple', None) # Clear the image tuple itself
+                # This change ensures the block below refreshes the base image
+                # and clears any stale adversarial attack products.
+                if st.session_state.adv_image_dims_when_tuple_set is not None: # Avoid toast on first load
+                    st.toast(f"Attack image dimensions updated to {active_model_dims_for_adv[0]}x{active_model_dims_for_adv[1]}. Resetting image selection.", icon="🔄")
+            # --- END FIX ---
+
+            adv_test_transform = transforms.Compose([
+                transforms.Resize((adv_img_h, adv_img_w)), 
+                transforms.ToTensor(), 
+                transforms.Normalize(mean=GTSRB_MEAN, std=GTSRB_STD) 
+            ])
+            adv_viz_test_transform = transforms.Compose([
+                transforms.Resize((adv_img_h, adv_img_w)), 
+                transforms.ToTensor()
+            ])
 
             adv_ds_key_suffix = f"_{adv_img_h}x{adv_img_w}"
             adv_test_dataset_key = 'adv_test_dataset' + adv_ds_key_suffix
             adv_viz_test_dataset_key = 'adv_viz_test_dataset_display' + adv_ds_key_suffix
             adv_test_indices_key = 'adv_test_samples_by_class_indices' + adv_ds_key_suffix
 
-            if adv_test_dataset_key not in st.session_state or adv_viz_test_dataset_key not in st.session_state: # Ensure both are checked
+            if adv_test_dataset_key not in st.session_state or adv_viz_test_dataset_key not in st.session_state:
                 try:
                     with st.spinner(f"Preparing adversarial test datasets ({adv_img_h}x{adv_img_w})..."):
                         st.session_state[adv_test_dataset_key] = datasets.GTSRB(root=dataset_path_root, split='test', download=False, transform=adv_test_transform)
@@ -665,14 +706,14 @@ def show_module2():
                         adv_test_labels_loc = _get_dataset_labels(st.session_state[adv_viz_test_dataset_key])
                         samples_by_class_adv_test_loc = {}
                         for i, label_item in enumerate(adv_test_labels_loc):
-                            label_item = int(label_item) # Ensure int key
+                            label_item = int(label_item) 
                             if label_item not in samples_by_class_adv_test_loc: samples_by_class_adv_test_loc[label_item] = []
                             samples_by_class_adv_test_loc[label_item].append(i)
                         st.session_state[adv_test_indices_key] = samples_by_class_adv_test_loc
                 except Exception as e_adv_ds: st.error(f"Could not load/prepare test dataset for adversarial examples: {e_adv_ds}"); return 
 
             test_dataset_adv = st.session_state[adv_test_dataset_key]
-            viz_test_dataset_display_adv = st.session_state[adv_viz_test_dataset_key] # Renamed for clarity
+            viz_test_dataset_display_adv = st.session_state[adv_viz_test_dataset_key]
             adv_test_samples_by_class_indices = st.session_state[adv_test_indices_key]
             
             viz_train_dataset_adv = st.session_state.viz_train_dataset 
@@ -685,46 +726,70 @@ def show_module2():
             if 'adv_selected_class_id' not in st.session_state or st.session_state.adv_selected_class_id not in available_classes_adv:
                 st.session_state.adv_selected_class_id = random.choice(available_classes_adv) if available_classes_adv else None
             
-            col_adv_select1, col_adv_select2 = st.columns([2,1])
-            with col_adv_select1:
+            button_col1, col_adv_select_main, button_col2 = st.columns([1,3,1]) # Adjust column ratio if needed
+
+            with button_col1:
+                st.markdown("<br>", unsafe_allow_html=True)
+                if st.button("🎲 Random Class", key="adv_sample_random_class_btn", help="Pick a random class and a random image from it.", use_container_width=True):
+                    if available_classes_adv:
+                        rng = np.random.default_rng()
+                        st.session_state.adv_selected_class_id = rng.choice(available_classes_adv)
+                        st.session_state.adv_current_image_original_idx = -1 
+                        st.rerun()
+
+            with col_adv_select_main:
                 current_adv_class_idx = available_classes_adv.index(st.session_state.adv_selected_class_id) if st.session_state.adv_selected_class_id in available_classes_adv else 0
-                selected_class_id_adv_widget = st.selectbox( # Use a different key for widget if needed or rely on rerun
+                selected_class_id_adv_widget = st.selectbox( 
                     "Select a class to attack:", options=available_classes_adv, index=current_adv_class_idx,
                     format_func=lambda cid: f"{cid}: {class_names_adv.get(cid, f'Class {cid}')}", key="adv_class_select_sb"
                 )
-            with col_adv_select2:
-                st.markdown("<br>", unsafe_allow_html=True) 
-                if st.button("Sample New Random Image from This Class", key="adv_sample_new_img_btn"):
-                    st.session_state.adv_selected_class_id = selected_class_id_adv_widget # Update selected class from widget
-                    st.session_state.adv_current_image_original_idx = -1 # Flag to force re-sample
+            
+            with button_col2:
+                st.markdown("<br>", unsafe_allow_html=True)
+                if st.button("🖼️ New Image", key="adv_sample_new_img_btn", help="Pick a new random image from the currently selected class.", use_container_width=True):
+                    st.session_state.adv_selected_class_id = selected_class_id_adv_widget 
+                    st.session_state.adv_current_image_original_idx = -1 
                     st.rerun()
             
-            # Logic to load/re-load image for attack
-            # adv_attack_class_cache stores the class for which an image was *last loaded*.
-            # selected_class_id_adv_widget is the current value of the selectbox.
             if st.session_state.adv_current_image_original_idx == -1 or \
                st.session_state.get('adv_attack_class_cache') != selected_class_id_adv_widget or \
-               'adv_current_image_tuple' not in st.session_state:
+               st.session_state.get('adv_current_image_tuple') is None:
                 
-                st.session_state.adv_selected_class_id = selected_class_id_adv_widget # Ensure this is up-to-date
+                # --- BEGIN FIX ---
+                # Clear stale adversarial attack results because the base image is changing or has been invalidated.
+                keys_to_clear_on_img_change = [
+                    'randnoise_perturbed_image_normalized', 'randnoise_noise_display', 'randnoise_threshold_result',
+                    'fgsm_perturbed_image_normalized', 'fgsm_perturbation_display', 'fgsm_threshold_result'
+                    # Add other similar keys if you have more attack types caching results this way
+                ]
+                for key_to_clear in keys_to_clear_on_img_change:
+                    st.session_state.pop(key_to_clear, None)
+                # --- END FIX ---
+
+                st.session_state.adv_selected_class_id = selected_class_id_adv_widget 
                 
                 img_tensor_display_unnorm_loc, original_idx_loc, num_avail_for_class = get_random_image_for_class_optimized(
-                    viz_test_dataset_display_adv, adv_test_samples_by_class_indices, st.session_state.adv_selected_class_id,
-                    True
+                    viz_test_dataset_display_adv, adv_test_samples_by_class_indices, st.session_state.adv_selected_class_id, True
                 )
                 if img_tensor_display_unnorm_loc is not None:
                     st.session_state.adv_current_image_original_idx = original_idx_loc
-                    image_tensor_norm_loc, label_int_loc = test_dataset_adv[original_idx_loc]
+                    image_tensor_norm_loc, label_int_loc = test_dataset_adv[original_idx_loc] # Use test_dataset_adv which has the correct transform
                     st.session_state.adv_current_image_tuple = (image_tensor_norm_loc, int(label_int_loc), img_tensor_display_unnorm_loc)
-                    st.session_state.adv_attack_class_cache = st.session_state.adv_selected_class_id # Update cache *after* successful load
+                    st.session_state.adv_attack_class_cache = st.session_state.adv_selected_class_id
+                    
+                    # --- BEGIN FIX ---
+                    # Record the dimensions for which this new base image tuple is valid
+                    st.session_state.adv_image_dims_when_tuple_set = active_model_dims_for_adv
+                    # --- END FIX ---
+
                     if num_avail_for_class == 1:
-                        st.caption(f"Note: Class {st.session_state.adv_selected_class_id} has only 1 sample in the test set; 'Sample New' will show the same image for this class.")
+                        st.caption(f"Note: Class {st.session_state.adv_selected_class_id} has only 1 sample in the test set; 'New Image' will show the same image for this class.")
                 else:
                     st.warning(f"No images available for class {st.session_state.adv_selected_class_id}.")
                     if 'adv_current_image_tuple' in st.session_state: del st.session_state.adv_current_image_tuple 
                     return
 
-            if 'adv_current_image_tuple' not in st.session_state:
+            if 'adv_current_image_tuple' not in st.session_state or st.session_state.adv_current_image_tuple is None:
                  st.error("Failed to load an image for attack. Please select a class and sample an image."); return
             
             image_tensor_norm, label_int, image_tensor_display_unnorm = st.session_state.adv_current_image_tuple
@@ -750,114 +815,12 @@ def show_module2():
                 for i_orig_pred in range(top_p_orig.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_orig[0][i_orig_pred].item())}: {top_p_orig[0][i_orig_pred].item():.2%}")
             display_top_k_class_examples(top_class_idx_orig[0].cpu().tolist(), top_p_orig[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_orig_pred")
 
-            attack_tabs = st.tabs(["FGSM Attack", "Random Uniform Noise Attack", "Custom Patch Perturbation", "One-Pixel Attack"])
+            attack_tabs = st.tabs(["Custom Patch Perturbation", "Random Uniform Noise Attack", "FGSM Attack", "One-Pixel Attack"])
 
-            # FGSM Attack Tab
-            with attack_tabs[0]: 
-                st.markdown("##### Fast Gradient Sign Method (FGSM)")
-                st.markdown("FGSM computes the gradient of the loss w.r.t. the input, and adds a small perturbation in the gradient's sign direction.")
-                epsilon_fgsm = st.slider("Epsilon (ε) - Perturbation Strength", 0.0, 0.5, 0.05, 0.001, format="%0.3f", key="fgsm_epsilon", help="Magnitude of the perturbation.") # Max 0.5, step 0.001
-                
-                col_fgsm_btn1, col_fgsm_btn2 = st.columns(2)
-                with col_fgsm_btn1:
-                    if st.button("Generate FGSM Adversarial Example", key="fgsm_generate"):
-                        st.session_state.pop('fgsm_threshold_result', None) # Clear previous threshold search
-                        with st.spinner("Generating FGSM adversarial example..."):
-                            img_tensor_norm_adv_in = image_tensor_norm.unsqueeze(0).clone().to(device).requires_grad_(True)
-                            label_tensor_adv = torch.tensor([label_int], device=device)
-                            perturbed_image_norm_fgsm, perturbation_norm_sign = generate_fgsm_adversarial(model_adv, img_tensor_norm_adv_in, label_tensor_adv, epsilon_fgsm, device)
-                            st.session_state.fgsm_perturbed_image_display = perturbed_image_norm_fgsm.squeeze(0).cpu().detach() # For display
-                            st.session_state.fgsm_perturbation_display = perturbation_norm_sign.squeeze(0).cpu().detach()
-                with col_fgsm_btn2:
-                    if st.button("Find FGSM Misclassification Threshold", key="fgsm_find_threshold"):
-                        st.session_state.pop('fgsm_perturbed_image_display', None) # Clear previous generated image
-                        fgsm_status_area = st.empty()
-                        with st.spinner("Searching for FGSM threshold... This may take a moment."):
-                             threshold = find_attack_threshold(
-                                model_adv, image_tensor_norm.to(device), label_int, 
-                                attack_name="fgsm", device=device, max_eps=0.5,
-                                st_status_area=fgsm_status_area
-                            )
-                        st.session_state.fgsm_threshold_result = threshold
-                        if threshold is not None: fgsm_status_area.success(f"FGSM: Smallest ε for misclassification found: {threshold:.4f}")
-                        else: fgsm_status_area.warning("FGSM: No misclassification found up to ε=0.5.")
-                
-                if 'fgsm_threshold_result' in st.session_state and st.session_state.fgsm_threshold_result is not None:
-                    st.info(f"Previously found FGSM threshold: {st.session_state.fgsm_threshold_result:.4f}")
+            mean_t_unnorm = torch.tensor(GTSRB_MEAN, device=device).view(3, 1, 1)
+            std_t_unnorm = torch.tensor(GTSRB_STD, device=device).view(3, 1, 1)
 
-                if 'fgsm_perturbed_image_display' in st.session_state:
-                    perturbed_image_display_np_fgsm = st.session_state.fgsm_perturbed_image_display.permute(1,2,0).numpy()
-                    perturbation_display_np = st.session_state.fgsm_perturbation_display.permute(1,2,0).numpy()
-                    with torch.no_grad(): # Prediction on the generated FGSM image
-                        output_adv_fgsm = model_adv(st.session_state.fgsm_perturbed_image_display.unsqueeze(0).to(device)) 
-                        prob_adv_fgsm = F.softmax(output_adv_fgsm, dim=1)
-                        top_p_adv_fgsm, top_class_idx_adv_fgsm = torch.topk(prob_adv_fgsm, 3, dim=1)
-                    predicted_class_idx_adv_scalar_fgsm = top_class_idx_adv_fgsm[0][0].item()
-                    predicted_class_name_adv_fgsm = class_names_adv.get(predicted_class_idx_adv_scalar_fgsm)
-                    st.markdown("##### FGSM Attack Results")
-                    col_fgsm_disp1, col_fgsm_disp2, col_fgsm_disp3 = st.columns(3)
-                    with col_fgsm_disp1: fig_o, ax_o = plt.subplots(figsize=(3,3)); ax_o.imshow(np.clip(img_display_np_orig,0,1)); ax_o.set_title("Original"); ax_o.axis('off'); st.pyplot(fig_o); st.caption(f"Pred: {predicted_class_name_orig}")
-                    with col_fgsm_disp2: viz_perturb = (perturbation_display_np - perturbation_display_np.min()) / (perturbation_display_np.max() - perturbation_display_np.min() + 1e-6); fig_p, ax_p = plt.subplots(figsize=(3,3)); ax_p.imshow(np.clip(viz_perturb,0,1)); ax_p.set_title(f"Perturb (ε={epsilon_fgsm:.3f})"); ax_p.axis('off'); st.pyplot(fig_p); st.caption("Norm. grad sign")
-                    with col_fgsm_disp3: fig_adv_f, ax_adv_f = plt.subplots(figsize=(3,3)); ax_adv_f.imshow(np.clip(perturbed_image_display_np_fgsm, perturbed_image_display_np_fgsm.min(), perturbed_image_display_np_fgsm.max())); ax_adv_f.set_title("Adversarial (FGSM)"); ax_adv_f.axis('off'); st.pyplot(fig_adv_f); st.caption(f"Pred: {predicted_class_name_adv_fgsm}")
-                    if predicted_class_name_adv_fgsm != predicted_class_name_orig: st.error(f"FGSM: Prediction changed from **{predicted_class_name_orig}** to **{predicted_class_name_adv_fgsm}**!")
-                    else: st.success(f"FGSM: Prediction remained **{predicted_class_name_adv_fgsm}**.")
-                    st.markdown("**Top 3 Predictions (FGSM Adversarial):**")
-                    for i_fgsm in range(top_p_adv_fgsm.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_adv_fgsm[0][i_fgsm].item())}: {top_p_adv_fgsm[0][i_fgsm].item():.2%}")
-                    display_top_k_class_examples(top_class_idx_adv_fgsm[0].cpu().tolist(), top_p_adv_fgsm[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_fgsm_pred")
-
-            # Random Noise Attack Tab
-            with attack_tabs[1]:
-                st.markdown("##### Random Uniform Noise Attack")
-                st.markdown("Adds random noise (uniformly distributed in [-1,1], then scaled by ε) to each pixel of the normalized image.")
-                epsilon_noise = st.slider("Epsilon (ε) - Noise Strength", 0.0, 0.5, 0.05, 0.001, format="%0.3f", key="randnoise_epsilon", help="Magnitude of the random noise.") # Max 0.5, step 0.001
-
-                col_noise_btn1, col_noise_btn2 = st.columns(2)
-                with col_noise_btn1:
-                    if st.button("Generate Random Noise Adversarial Example", key="randnoise_generate"):
-                        st.session_state.pop('randnoise_threshold_result', None)
-                        with st.spinner("Generating random noise example..."):
-                            perturbed_image_norm_noise, actual_noise_added = generate_random_noise_adversarial(image_tensor_norm.to(device), epsilon_noise, device)
-                            st.session_state.randnoise_perturbed_image_display = perturbed_image_norm_noise.cpu().detach()
-                            st.session_state.randnoise_noise_display = actual_noise_added.cpu().detach()
-                with col_noise_btn2:
-                    if st.button("Find Random Noise Misclassification Threshold", key="randnoise_find_threshold"):
-                        st.session_state.pop('randnoise_perturbed_image_display', None)
-                        noise_status_area = st.empty()
-                        with st.spinner("Searching for Random Noise threshold... This may take a moment."):
-                             threshold = find_attack_threshold(
-                                model_adv, image_tensor_norm.to(device), label_int, 
-                                attack_name="random_noise", device=device, max_eps=0.5,
-                                st_status_area=noise_status_area
-                            )
-                        st.session_state.randnoise_threshold_result = threshold
-                        if threshold is not None: noise_status_area.success(f"Random Noise: Smallest ε for misclassification found: {threshold:.4f}")
-                        else: noise_status_area.warning("Random Noise: No misclassification found up to ε=0.5.")
-
-                if 'randnoise_threshold_result' in st.session_state and st.session_state.randnoise_threshold_result is not None:
-                    st.info(f"Previously found Random Noise threshold: {st.session_state.randnoise_threshold_result:.4f}")
-
-                if 'randnoise_perturbed_image_display' in st.session_state:
-                    perturbed_image_display_np_noise = st.session_state.randnoise_perturbed_image_display.permute(1,2,0).numpy()
-                    noise_display_np = st.session_state.randnoise_noise_display.permute(1,2,0).numpy()
-                    with torch.no_grad():
-                        output_adv_noise = model_adv(st.session_state.randnoise_perturbed_image_display.unsqueeze(0).to(device))
-                        prob_adv_noise = F.softmax(output_adv_noise, dim=1)
-                        top_p_adv_noise, top_class_idx_adv_noise = torch.topk(prob_adv_noise, 3, dim=1)
-                    predicted_class_idx_adv_scalar_noise = top_class_idx_adv_noise[0][0].item()
-                    predicted_class_name_adv_noise = class_names_adv.get(predicted_class_idx_adv_scalar_noise)
-                    st.markdown("##### Random Noise Attack Results")
-                    col_noise_disp1, col_noise_disp2, col_noise_disp3 = st.columns(3)
-                    with col_noise_disp1: fig_o_n, ax_o_n = plt.subplots(figsize=(3,3)); ax_o_n.imshow(np.clip(img_display_np_orig,0,1)); ax_o_n.set_title("Original"); ax_o_n.axis('off'); st.pyplot(fig_o_n); st.caption(f"Pred: {predicted_class_name_orig}")
-                    with col_noise_disp2: viz_noise = (noise_display_np - noise_display_np.min()) / (noise_display_np.max() - noise_display_np.min() + 1e-6); fig_n, ax_n = plt.subplots(figsize=(3,3)); ax_n.imshow(np.clip(viz_noise,0,1)); ax_n.set_title(f"Noise (ε={epsilon_noise:.3f})"); ax_n.axis('off'); st.pyplot(fig_n); st.caption("Scaled random noise")
-                    with col_noise_disp3: fig_adv_n, ax_adv_n = plt.subplots(figsize=(3,3)); ax_adv_n.imshow(np.clip(perturbed_image_display_np_noise, perturbed_image_display_np_noise.min(), perturbed_image_display_np_noise.max())); ax_adv_n.set_title("Adversarial (Noise)"); ax_adv_n.axis('off'); st.pyplot(fig_adv_n); st.caption(f"Pred: {predicted_class_name_adv_noise}")
-                    if predicted_class_name_adv_noise != predicted_class_name_orig: st.error(f"Random Noise: Prediction changed from **{predicted_class_name_orig}** to **{predicted_class_name_adv_noise}**!")
-                    else: st.success(f"Random Noise: Prediction remained **{predicted_class_name_adv_noise}**.")
-                    st.markdown("**Top 3 Predictions (Random Noise Adversarial):**")
-                    for i_noise in range(top_p_adv_noise.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_adv_noise[0][i_noise].item())}: {top_p_adv_noise[0][i_noise].item():.2%}")
-                    display_top_k_class_examples(top_class_idx_adv_noise[0].cpu().tolist(), top_p_adv_noise[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_noise_pred")
-
-            # Custom Patch Perturbation Tab
-            with attack_tabs[2]: 
+            with attack_tabs[0]: # Custom Patch Perturbation
                 st.markdown("##### Custom Patch Perturbation")
                 st.markdown("Apply a colored patch to the image. This type of attack can be physically realizable.")
                 col_patch_params1, col_patch_params2 = st.columns(2)
@@ -865,17 +828,21 @@ def show_module2():
                     patch_x = st.slider("Patch X Center", 0, adv_img_w-1, adv_img_w//2, key="patch_x")
                     patch_y = st.slider("Patch Y Center", 0, adv_img_h-1, adv_img_h//2, key="patch_y")
                     patch_width_val = st.slider("Patch Width", 1, adv_img_w//2 if adv_img_w > 1 else 1, 5, key="patch_width_slider") 
-                with col_patch_params2:
                     patch_height_val = st.slider("Patch Height", 1, adv_img_h//2 if adv_img_h > 1 else 1, 5, key="patch_height_slider") 
+                with col_patch_params2:
                     patch_color_hex = st.color_picker("Patch Color", "#FF0000", key="patch_color")
                     patch_intensity = st.slider("Patch Intensity (Opacity)", 0.0, 1.0, 0.7, 0.05, key="patch_intensity")
                 hex_color = patch_color_hex.lstrip('#'); patch_color_rgb = tuple(int(hex_color[i_hex:i_hex+2], 16) for i_hex in (0, 2, 4))
 
                 if st.button("Apply Custom Patch Perturbation", key="custom_patch_generate"):
                     with st.spinner("Applying custom patch and predicting..."):
+                        # Perturb the unnormalized display image
                         perturbed_img_tensor_unnorm_patched = apply_custom_perturbation(image_tensor_display_unnorm.unsqueeze(0), (patch_x, patch_y), (patch_width_val, patch_height_val), patch_color_rgb, patch_intensity).squeeze(0)
-                        normalize_transform_adv_patch = transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])
-                        perturbed_img_tensor_norm_patched = normalize_transform_adv_patch(perturbed_img_tensor_unnorm_patched).to(device)
+                        # Normalize the perturbed unnormalized image for the model
+                        # Convert tensor to PIL Image before applying adv_test_transform
+                        perturbed_img_pil_patched = transforms.ToPILImage()(perturbed_img_tensor_unnorm_patched.cpu())
+                        perturbed_img_tensor_norm_patched = adv_test_transform(perturbed_img_pil_patched).to(device)
+
                         with torch.no_grad():
                             output_patched = model_adv(perturbed_img_tensor_norm_patched.unsqueeze(0))
                             prob_patched = F.softmax(output_patched, dim=1)
@@ -892,8 +859,119 @@ def show_module2():
                         for i_patch in range(top_p_patched.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_patched[0][i_patch].item())}: {top_p_patched[0][i_patch].item():.2%}")
                         display_top_k_class_examples(top_class_idx_patched[0].cpu().tolist(), top_p_patched[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_patch_pred")
 
-            # One-Pixel Attack Tab
-            with attack_tabs[3]: 
+            with attack_tabs[1]: # Random Uniform Noise Attack
+                st.markdown("##### Random Uniform Noise Attack")
+                st.markdown("Adds random noise (uniformly distributed in [-1,1], then scaled by ε) to each pixel of the normalized image.")
+                MAX_NOISE = 5.0
+                epsilon_noise = st.slider("Epsilon (ε) - Noise Strength", 0.0, MAX_NOISE, 0.05, 0.001, format="%0.3f", key="randnoise_epsilon", help="Magnitude of the random noise.")
+
+                col_noise_btn1, col_noise_btn2 = st.columns(2)
+                with col_noise_btn1:
+                    if st.button("Generate Random Noise Adversarial Example", key="randnoise_generate"):
+                        st.session_state.pop('randnoise_threshold_result', None)
+                        with st.spinner("Generating random noise example..."):
+                            perturbed_image_norm_noise, actual_noise_added = generate_random_noise_adversarial(image_tensor_norm.to(device), epsilon_noise, device)
+                            st.session_state.randnoise_perturbed_image_normalized = perturbed_image_norm_noise.cpu().detach()
+                            st.session_state.randnoise_noise_display = actual_noise_added.cpu().detach()
+                with col_noise_btn2:
+                    if st.button("Find Random Noise Misclassification Threshold", key="randnoise_find_threshold"):
+                        st.session_state.pop('randnoise_perturbed_image_normalized', None)
+                        noise_status_area = st.empty()
+                        with st.spinner("Searching for Random Noise threshold... This may take a moment."):
+                             threshold = find_attack_threshold(
+                                model_adv, image_tensor_norm.to(device), label_int, 
+                                attack_name="random_noise", device=device, max_eps=MAX_NOISE,
+                                st_status_area=noise_status_area
+                            )
+                        st.session_state.randnoise_threshold_result = threshold
+                        if threshold is not None: noise_status_area.success(f"Random Noise: Smallest ε for misclassification found: {threshold:.4f}")
+                        else: noise_status_area.warning(f"Random Noise: No misclassification found up to ε={MAX_NOISE}.")
+
+                if 'randnoise_threshold_result' in st.session_state and st.session_state.randnoise_threshold_result is not None:
+                    st.info(f"Previously found Random Noise threshold: {st.session_state.randnoise_threshold_result:.4f}")
+
+                if 'randnoise_perturbed_image_normalized' in st.session_state:
+                    perturbed_norm_tensor_noise = st.session_state.randnoise_perturbed_image_normalized.to(device)
+                    unnorm_perturbed_noise_for_display = perturbed_norm_tensor_noise * std_t_unnorm + mean_t_unnorm
+                    perturbed_image_display_np_noise = unnorm_perturbed_noise_for_display.permute(1,2,0).cpu().numpy()
+                    
+                    noise_display_np = st.session_state.randnoise_noise_display.permute(1,2,0).numpy()
+                    with torch.no_grad():
+                        output_adv_noise = model_adv(st.session_state.randnoise_perturbed_image_normalized.unsqueeze(0).to(device))
+                        prob_adv_noise = F.softmax(output_adv_noise, dim=1)
+                        top_p_adv_noise, top_class_idx_adv_noise = torch.topk(prob_adv_noise, 3, dim=1)
+                    predicted_class_idx_adv_scalar_noise = top_class_idx_adv_noise[0][0].item()
+                    predicted_class_name_adv_noise = class_names_adv.get(predicted_class_idx_adv_scalar_noise)
+                    st.markdown("##### Random Noise Attack Results")
+                    col_noise_disp1, col_noise_disp2, col_noise_disp3 = st.columns(3)
+                    with col_noise_disp1: fig_o_n, ax_o_n = plt.subplots(figsize=(3,3)); ax_o_n.imshow(np.clip(img_display_np_orig,0,1)); ax_o_n.set_title("Original"); ax_o_n.axis('off'); st.pyplot(fig_o_n); st.caption(f"Pred: {predicted_class_name_orig}")
+                    with col_noise_disp2: viz_noise = (noise_display_np - noise_display_np.min()) / (noise_display_np.max() - noise_display_np.min() + 1e-6); fig_n, ax_n = plt.subplots(figsize=(3,3)); ax_n.imshow(np.clip(viz_noise,0,1)); ax_n.set_title(f"Noise (ε={epsilon_noise:.3f})"); ax_n.axis('off'); st.pyplot(fig_n); st.caption("Scaled random noise")
+                    with col_noise_disp3: fig_adv_n, ax_adv_n = plt.subplots(figsize=(3,3)); ax_adv_n.imshow(np.clip(perturbed_image_display_np_noise, 0, 1)); ax_adv_n.set_title("Adversarial (Noise)"); ax_adv_n.axis('off'); st.pyplot(fig_adv_n); st.caption(f"Pred: {predicted_class_name_adv_noise}")
+                    
+                    if predicted_class_name_adv_noise != predicted_class_name_orig: st.error(f"Random Noise: Prediction changed from **{predicted_class_name_orig}** to **{predicted_class_name_adv_noise}**!")
+                    else: st.success(f"Random Noise: Prediction remained **{predicted_class_name_adv_noise}**.")
+                    st.markdown("**Top 3 Predictions (Random Noise Adversarial):**")
+                    for i_noise in range(top_p_adv_noise.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_adv_noise[0][i_noise].item())}: {top_p_adv_noise[0][i_noise].item():.2%}")
+                    display_top_k_class_examples(top_class_idx_adv_noise[0].cpu().tolist(), top_p_adv_noise[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_noise_pred")
+
+            with attack_tabs[2]: # FGSM Attack
+                st.markdown("##### Fast Gradient Sign Method (FGSM)")
+                MAX_EPS = 1.0
+                st.markdown("FGSM computes the gradient of the loss w.r.t. the input, and adds a small perturbation in the gradient's sign direction.")
+                epsilon_fgsm = st.slider("Epsilon (ε) - Perturbation Strength", 0.0, MAX_EPS, 0.05, 0.001, format="%0.3f", key="fgsm_epsilon", help="Magnitude of the perturbation.")
+                
+                col_fgsm_btn1, col_fgsm_btn2 = st.columns(2)
+                with col_fgsm_btn1:
+                    if st.button("Generate FGSM Adversarial Example", key="fgsm_generate"):
+                        st.session_state.pop('fgsm_threshold_result', None)
+                        with st.spinner("Generating FGSM adversarial example..."):
+                            img_tensor_norm_adv_in = image_tensor_norm.unsqueeze(0).clone().to(device).requires_grad_(True)
+                            label_tensor_adv = torch.tensor([label_int], device=device)
+                            perturbed_image_norm_fgsm, perturbation_norm_sign = generate_fgsm_adversarial(model_adv, img_tensor_norm_adv_in, label_tensor_adv, epsilon_fgsm, device)
+                            st.session_state.fgsm_perturbed_image_normalized = perturbed_image_norm_fgsm.squeeze(0).cpu().detach()
+                            st.session_state.fgsm_perturbation_display = perturbation_norm_sign.squeeze(0).cpu().detach()
+                with col_fgsm_btn2:
+                    if st.button("Find FGSM Misclassification Threshold", key="fgsm_find_threshold"):
+                        st.session_state.pop('fgsm_perturbed_image_normalized', None)
+                        fgsm_status_area = st.empty()
+                        with st.spinner("Searching for FGSM threshold... This may take a moment."):
+                             threshold = find_attack_threshold(
+                                model_adv, image_tensor_norm.to(device), label_int, 
+                                attack_name="fgsm", device=device, max_eps=MAX_EPS,
+                                st_status_area=fgsm_status_area
+                            )
+                        st.session_state.fgsm_threshold_result = threshold
+                        if threshold is not None: fgsm_status_area.success(f"FGSM: Smallest ε for misclassification found: {threshold:.4f}")
+                        else: fgsm_status_area.warning(f"FGSM: No misclassification found up to ε={MAX_EPS}.")
+                
+                if 'fgsm_threshold_result' in st.session_state and st.session_state.fgsm_threshold_result is not None:
+                    st.info(f"Previously found FGSM threshold: {st.session_state.fgsm_threshold_result:.4f}")
+
+                if 'fgsm_perturbed_image_normalized' in st.session_state:
+                    perturbed_norm_tensor_fgsm = st.session_state.fgsm_perturbed_image_normalized.to(device)
+                    unnorm_perturbed_fgsm_for_display = perturbed_norm_tensor_fgsm * std_t_unnorm + mean_t_unnorm
+                    perturbed_image_display_np_fgsm = unnorm_perturbed_fgsm_for_display.permute(1,2,0).cpu().numpy()
+                    
+                    perturbation_display_np = st.session_state.fgsm_perturbation_display.permute(1,2,0).numpy()
+                    with torch.no_grad(): 
+                        output_adv_fgsm = model_adv(st.session_state.fgsm_perturbed_image_normalized.unsqueeze(0).to(device)) 
+                        prob_adv_fgsm = F.softmax(output_adv_fgsm, dim=1)
+                        top_p_adv_fgsm, top_class_idx_adv_fgsm = torch.topk(prob_adv_fgsm, 3, dim=1)
+                    predicted_class_idx_adv_scalar_fgsm = top_class_idx_adv_fgsm[0][0].item()
+                    predicted_class_name_adv_fgsm = class_names_adv.get(predicted_class_idx_adv_scalar_fgsm)
+                    st.markdown("##### FGSM Attack Results")
+                    col_fgsm_disp1, col_fgsm_disp2, col_fgsm_disp3 = st.columns(3)
+                    with col_fgsm_disp1: fig_o, ax_o = plt.subplots(figsize=(3,3)); ax_o.imshow(np.clip(img_display_np_orig,0,1)); ax_o.set_title("Original"); ax_o.axis('off'); st.pyplot(fig_o); st.caption(f"Pred: {predicted_class_name_orig}")
+                    with col_fgsm_disp2: viz_perturb = (perturbation_display_np - perturbation_display_np.min()) / (perturbation_display_np.max() - perturbation_display_np.min() + 1e-6); fig_p, ax_p = plt.subplots(figsize=(3,3)); ax_p.imshow(np.clip(viz_perturb,0,1)); ax_p.set_title(f"Perturb (ε={epsilon_fgsm:.3f})"); ax_p.axis('off'); st.pyplot(fig_p); st.caption("Norm. grad sign")
+                    with col_fgsm_disp3: fig_adv_f, ax_adv_f = plt.subplots(figsize=(3,3)); ax_adv_f.imshow(np.clip(perturbed_image_display_np_fgsm, 0, 1)); ax_adv_f.set_title("Adversarial (FGSM)"); ax_adv_f.axis('off'); st.pyplot(fig_adv_f); st.caption(f"Pred: {predicted_class_name_adv_fgsm}")
+                    
+                    if predicted_class_name_adv_fgsm != predicted_class_name_orig: st.error(f"FGSM: Prediction changed from **{predicted_class_name_orig}** to **{predicted_class_name_adv_fgsm}**!")
+                    else: st.success(f"FGSM: Prediction remained **{predicted_class_name_adv_fgsm}**.")
+                    st.markdown("**Top 3 Predictions (FGSM Adversarial):**")
+                    for i_fgsm in range(top_p_adv_fgsm.size(1)): st.markdown(f"- {class_names_adv.get(top_class_idx_adv_fgsm[0][i_fgsm].item())}: {top_p_adv_fgsm[0][i_fgsm].item():.2%}")
+                    display_top_k_class_examples(top_class_idx_adv_fgsm[0].cpu().tolist(), top_p_adv_fgsm[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_fgsm_pred")
+
+            with attack_tabs[3]: # One-Pixel Attack
                 st.markdown("##### One-Pixel Attack")
                 st.markdown("Attempts to fool the model by changing a single pixel, found using Differential Evolution.")
                 col_op_params1, col_op_params2 = st.columns(2)
@@ -909,10 +987,11 @@ def show_module2():
                 if st.button("Run One-Pixel Attack", key="op_generate"):
                     op_status_area = st.empty() 
                     with st.spinner("Running One-Pixel Attack (Differential Evolution)... This may take some time."):
-                        normalize_transform_op = transforms.Normalize(mean=[0.3403, 0.3121, 0.3214], std=[0.2724, 0.2608, 0.2669])
+                        # Pass the full adv_test_transform which includes normalization
                         perturbed_img_unnorm_op, op_pred_idx, op_attack_details = run_one_pixel_attack(
                             model=model_adv, image_unnorm_tensor=image_tensor_display_unnorm.cpu(), true_label_idx=label_int,
-                            normalize_transform=normalize_transform_op, target_label_idx=target_class_op_id_actual,
+                            normalize_transform=adv_test_transform, 
+                            target_label_idx=target_class_op_id_actual,
                             pop_size=pop_size_op, max_iter=max_iter_op, device=device, st_status_area=op_status_area 
                         )
                     if perturbed_img_unnorm_op is not None:
@@ -925,19 +1004,20 @@ def show_module2():
                             x_op, y_op = op_attack_details['pixel_coords'][0]; r_op,g_op,b_op = op_attack_details['pixel_colors_rgb_01'][0]
                             st.markdown(f"**Pixel Modified:** at ({x_op}, {y_op}) to color (R:{r_op:.2f}, G:{g_op:.2f}, B:{b_op:.2f}) on 0-1 scale.")
                         
-                        # Corrected One-Pixel Attack Success/Failure Messages
-                        if target_class_op_id_actual is not None: # Targeted attack
+                        if target_class_op_id_actual is not None: 
                             if op_pred_idx == target_class_op_id_actual:
                                 st.success(f"One-Pixel Targeted Attack SUCCESSFUL: Original pred: **{predicted_class_name_orig}** (True: {true_class_name}). New pred: **{predicted_class_name_op}** (Target Achieved!).")
                             else:
                                 st.error(f"One-Pixel Targeted Attack FAILED: Original pred: **{predicted_class_name_orig}** (True: {true_class_name}). New pred: **{predicted_class_name_op}**. Target was **{class_names_adv.get(target_class_op_id_actual)}**.")
-                        else: # Untargeted attack
-                            if op_pred_idx != label_int: # Compare to true label for untargeted success
+                        else: 
+                            if op_pred_idx != label_int: 
                                 st.success(f"One-Pixel Untargeted Attack SUCCESSFUL: Original pred: **{predicted_class_name_orig}** (True: {true_class_name}). New pred: **{predicted_class_name_op}** (Misclassified!).")
-                            else: # op_pred_idx == label_int
+                            else: 
                                 st.info(f"One-Pixel Untargeted Attack FAILED: Original pred: **{predicted_class_name_orig}** (True: {true_class_name}). New pred also **{predicted_class_name_op}** (No change from true label).")
                         
-                        perturbed_img_norm_op_final = normalize_transform_op(perturbed_img_unnorm_op).to(device)
+                        # Convert unnormalized tensor to PIL before applying adv_test_transform
+                        perturbed_img_unnorm_op_pil = transforms.ToPILImage()(perturbed_img_unnorm_op.cpu())
+                        perturbed_img_norm_op_final = adv_test_transform(perturbed_img_unnorm_op_pil).to(device)
                         with torch.no_grad():
                             output_op_final = model_adv(perturbed_img_norm_op_final.unsqueeze(0))
                             prob_op_final = F.softmax(output_op_final, dim=1)
@@ -947,7 +1027,6 @@ def show_module2():
                         display_top_k_class_examples(top_class_idx_op[0].cpu().tolist(), top_p_op[0].cpu().tolist(), class_names_adv, viz_train_dataset_adv, viz_train_samples_by_class_adv, "adv_op_pred")
                     else: st.error("One-Pixel attack did not yield a result or failed to improve the attack.")
 
-    # --- Section 6: Key Takeaways ---
     st.header("💡 6. Key Takeaways & Implications")
     with st.container(border=True):
         st.markdown("""
@@ -965,7 +1044,6 @@ def show_module2():
         - **Research Investment**: Increased funding for research into robust, reliable, and interpretable AI.
         """)
 
-# Train the model
 def train_model(model: nn.Module, train_loader: DataLoader, val_loader: DataLoader,
                 num_epochs: int, device: torch.device, patience: int,
                 lr: float, weight_decay: float, optimizer_choice: str,
@@ -1022,14 +1100,12 @@ def train_model(model: nn.Module, train_loader: DataLoader, val_loader: DataLoad
             if patience_counter >= patience: status_text_st.warning(f"Epoch {epoch+1}: Early stopping triggered."); break
     
     progress_bar_st.empty(); training_history['train_time'] = time.time() - start_time
-    status_text_st.text(f"Training complete! Total time: {training_history['train_time']:.2f}s.")
+    status_text_st.text(f"Training complete! Total time: {get_time_string(training_history['train_time'])}.")
     return model, training_history
 
-# Generate adversarial examples using FGSM
-def generate_fgsm_adversarial(model: nn.Module, image_norm_batch_tensor: torch.Tensor, # Expects batch
+def generate_fgsm_adversarial(model: nn.Module, image_norm_batch_tensor: torch.Tensor,
                                label_tensor: torch.Tensor, epsilon: float, device: torch.device):
     model.eval() 
-    # image_norm_batch_tensor must have requires_grad=True
     if not image_norm_batch_tensor.requires_grad:
         image_norm_batch_tensor.requires_grad_(True)
 
@@ -1042,29 +1118,31 @@ def generate_fgsm_adversarial(model: nn.Module, image_norm_batch_tensor: torch.T
     sign_data_grad = data_grad.sign() 
     perturbed_image_norm_batch = image_norm_batch_tensor + epsilon * sign_data_grad
     
-    # Clamp per image in batch to its original normalized range
+    #FGSM does not strictly require clipping to original min/max of normalized image if the model handles it,
+    #but for GTSRB and common practice it's good. Note: epsilon should be chosen carefully
+    #to ensure perturbed values remain somewhat meaningful for the normalization range.
+    # For general robustness, it is better to clip to the theoretical min/max of the normalized space
+    # if known, or empirically. Here we clip to the original image's specific normalized range.
     for i in range(perturbed_image_norm_batch.size(0)):
         min_val = torch.min(image_norm_batch_tensor[i]).item() 
         max_val = torch.max(image_norm_batch_tensor[i]).item() 
         perturbed_image_norm_batch[i] = torch.clamp(perturbed_image_norm_batch[i], min_val, max_val)
     
-    return perturbed_image_norm_batch, sign_data_grad # returns batch
+    return perturbed_image_norm_batch, sign_data_grad
 
-# Generate adversarial examples using Random Uniform Noise
-def generate_random_noise_adversarial(image_norm_tensor: torch.Tensor, # Expects single image
+def generate_random_noise_adversarial(image_norm_tensor: torch.Tensor,
                                       epsilon: float, device: torch.device):
-    # image_norm_tensor is a single normalized image tensor on device
-    noise = (torch.rand_like(image_norm_tensor) * 2 - 1).to(device) # Uniform noise in [-1, 1]
-    scaled_noise = epsilon * noise
+    noise = (torch.rand_like(image_norm_tensor) * 2 - 1).to(device) # Noise in [-1, 1]
+    scaled_noise = epsilon * noise # Scale noise by epsilon
     perturbed_image_norm = image_norm_tensor + scaled_noise
     
+    # Clip to the original image's specific normalized range.
     min_val = torch.min(image_norm_tensor).item() 
     max_val = torch.max(image_norm_tensor).item() 
     perturbed_image_norm = torch.clamp(perturbed_image_norm, min_val, max_val)
     
-    return perturbed_image_norm, scaled_noise # returns single image
+    return perturbed_image_norm, scaled_noise
 
-# Find attack threshold using binary search
 def find_attack_threshold(model: nn.Module, image_norm_tensor_single: torch.Tensor, true_label_idx: int,
                           attack_name: str, device: torch.device, min_eps: float = 0.0, max_eps: float = 0.5,
                           num_binary_search_steps: int = 15, st_status_area=None):
@@ -1092,21 +1170,21 @@ def find_attack_threshold(model: nn.Module, image_norm_tensor_single: torch.Tens
             raise ValueError(f"Unknown attack_name for threshold search: {attack_name}")
 
         with torch.no_grad():
-            output = model(perturbed_image.unsqueeze(0)) # Model expects batch
+            output = model(perturbed_image.unsqueeze(0))
             _, pred_idx = torch.max(output, 1)
 
-        if pred_idx.item() != true_label_idx:  # Misclassified
+        if pred_idx.item() != true_label_idx:
             found_misclass = True
             best_misclass_eps = mid_eps
-            high = mid_eps  # Try to find smaller epsilon
-        else:  # Correctly classified
-            low = mid_eps  # Need stronger epsilon
+            high = mid_eps # Misclassified, so try smaller epsilon
+        else:
+            low = mid_eps # Not misclassified, so try larger epsilon
         
-        if (high - low) < 1e-5 : break # Tolerance
+        if (high - low) < 1e-5 : break # Sufficient precision
             
     if found_misclass: return best_misclass_eps
     
-    # Final check at max_eps if no misclassification found during binary search steps
+    # If binary search didn't find misclassification, check max_eps explicitly
     if st_status_area: st_status_area.info(f"Threshold Search: Checking max ε = {max_eps:.4f}")
     current_img_for_attack_max = image_norm_tensor_single.clone().to(device)
     if attack_name == "fgsm":
@@ -1122,56 +1200,75 @@ def find_attack_threshold(model: nn.Module, image_norm_tensor_single: torch.Tens
         _, pred_idx_max = torch.max(output_max, 1)
     if pred_idx_max.item() != true_label_idx: return max_eps
     
-    return None # No misclassification found
+    return None # No misclassification found even at max_eps
 
-# Apply custom perturbation (patch)
 def apply_custom_perturbation(image_unnorm_batch: torch.Tensor, location: tuple, patch_shape: tuple, color_rgb_255: tuple, intensity: float) -> torch.Tensor:
     perturbed_batch = image_unnorm_batch.clone() 
     for i in range(perturbed_batch.size(0)): 
         single_img_unnorm_tensor = perturbed_batch[i] 
         pil_img = transforms.ToPILImage()(single_img_unnorm_tensor.cpu()) 
-        draw = ImageDraw.Draw(pil_img, 'RGBA') 
+        draw = ImageDraw.Draw(pil_img, 'RGBA') # Use RGBA to handle intensity as alpha
         x_center, y_center = location; patch_width, patch_height = patch_shape
+        # Calculate top-left corner of the patch
         left = max(0, int(x_center - patch_width // 2)); top = max(0, int(y_center - patch_height // 2))
         right = min(pil_img.width, left + patch_width); bottom = min(pil_img.height, top + patch_height)
-        actual_patch_width = right - left; actual_patch_height = bottom - top
+        
+        actual_patch_width = right - left
+        actual_patch_height = bottom - top
+
         if actual_patch_width > 0 and actual_patch_height > 0:
-            color_rgba = (*color_rgb_255, int(255 * intensity)) 
+            color_rgba = (*color_rgb_255, int(255 * intensity)) # Convert intensity to alpha (0-255)
             patch_img = Image.new('RGBA', (actual_patch_width, actual_patch_height), color_rgba)
+            # Paste the patch onto the image using alpha blending
             pil_img.paste(patch_img, (left, top), patch_img) 
+        
         perturbed_batch[i] = transforms.ToTensor()(pil_img).to(image_unnorm_batch.device)
     return perturbed_batch
 
-# One-Pixel Attack
 def run_one_pixel_attack(model: nn.Module, image_unnorm_tensor: torch.Tensor, true_label_idx: int,
-                         normalize_transform: transforms.Normalize, target_label_idx: int = None,
+                         normalize_transform: transforms.Compose, target_label_idx: int = None, # Changed to transforms.Compose
                          max_pixels_to_change: int = 1, pop_size: int = 40, max_iter: int = 30,
                          F_de: float = 0.5, CR_de: float = 0.9, device: torch.device = 'cpu', 
                          st_status_area=None):
     model.eval()
     img_c, img_h, img_w = image_unnorm_tensor.shape
-    param_dim = 5 * max_pixels_to_change # x, y, r, g, b for each pixel
+    # Each pixel needs 5 params: x, y, r, g, b
+    param_dim = 5 * max_pixels_to_change
 
+    # Initialize population: [pop_size, param_dim]
+    # x, y coordinates are scaled to image dimensions
+    # r, g, b values are scaled to [0, 1]
     population = np.random.rand(pop_size, param_dim)
-    population[:, 0:param_dim:5] *= (img_w - 1) # x coordinates
-    population[:, 1:param_dim:5] *= (img_h - 1) # y coordinates
-    # RGB values are already in [0,1] from np.random.rand
+    population[:, 0:param_dim:5] *= (img_w - 1) # x-coordinates
+    population[:, 1:param_dim:5] *= (img_h - 1) # y-coordinates
+    # r, g, b are already in [0, 1] from np.random.rand
 
     def evaluate_population_fitness(current_population_params): 
         perturbed_images_unnorm_list = []
         for candidate_params_row in current_population_params:
-            img_perturbed_unnorm = image_unnorm_tensor.clone() 
+            img_perturbed_unnorm = image_unnorm_tensor.clone() # Start with original unnormalized image
             pixels = candidate_params_row.reshape(max_pixels_to_change, 5)
             for p_idx in range(max_pixels_to_change):
                 x = int(round(pixels[p_idx, 0])); y = int(round(pixels[p_idx, 1]))
+                # Ensure x, y are within bounds (can happen due to DE operations)
+                x = np.clip(x, 0, img_w - 1)
+                y = np.clip(y, 0, img_h - 1)
                 r, g, b = pixels[p_idx, 2], pixels[p_idx, 3], pixels[p_idx, 4]
+                # Modify the pixel values on the unnormalized image tensor
                 img_perturbed_unnorm[0, y, x] = np.clip(r, 0, 1)
                 img_perturbed_unnorm[1, y, x] = np.clip(g, 0, 1)
                 img_perturbed_unnorm[2, y, x] = np.clip(b, 0, 1)
             perturbed_images_unnorm_list.append(img_perturbed_unnorm)
+        
         if not perturbed_images_unnorm_list: return np.array([]), np.array([]), np.array([]), torch.tensor([])
-        batch_unnorm_tensor_eval = torch.stack(perturbed_images_unnorm_list)
-        batch_norm_tensor_eval = torch.stack([normalize_transform(img_u_single) for img_u_single in batch_unnorm_tensor_eval]).to(device)
+        
+        # Apply the full normalization transform (which should be a Compose object)
+        # Convert tensor to PIL Image before applying normalize_transform
+        transformed_tensors_list = []
+        for img_u_single in perturbed_images_unnorm_list:
+            img_u_single_pil = transforms.ToPILImage()(img_u_single.cpu()) # Convert tensor to PIL
+            transformed_tensors_list.append(normalize_transform(img_u_single_pil)) # Apply transform to PIL
+        batch_norm_tensor_eval = torch.stack(transformed_tensors_list).to(device)
         
         with torch.no_grad():
             outputs_eval = model(batch_norm_tensor_eval)
@@ -1179,20 +1276,25 @@ def run_one_pixel_attack(model: nn.Module, image_unnorm_tensor: torch.Tensor, tr
                  err_msg = f"One-Pixel Error: Model output shape/type: {type(outputs_eval)}, {outputs_eval.shape if isinstance(outputs_eval, torch.Tensor) else 'N/A'}"
                  if st_status_area: st_status_area.error(err_msg)
                  else: st.error(err_msg)
-                 return np.array([-float('inf')] * len(current_population_params)), np.array([-1] * len(current_population_params)), np.array([False] * len(current_population_params)), batch_unnorm_tensor_eval
+                 return np.array([-float('inf')] * len(current_population_params)), np.array([-1] * len(current_population_params)), np.array([False] * len(current_population_params)), torch.stack(perturbed_images_unnorm_list)
+
             probs_eval = F.softmax(outputs_eval, dim=1)
             predicted_indices_eval = torch.argmax(probs_eval, dim=1).cpu().numpy()
-            if target_label_idx is not None: 
+
+            if target_label_idx is not None: # Targeted attack
                 fitness_scores_eval = probs_eval[:, target_label_idx].cpu().numpy()
                 successful_attacks_eval = (predicted_indices_eval == target_label_idx)
-            else: 
-                fitness_scores_eval = 1.0 - probs_eval[:, true_label_idx].cpu().numpy() # Maximize prob of anything BUT true_label
+            else: # Untargeted attack
+                # Fitness is probability of *not* being the true class
+                fitness_scores_eval = 1.0 - probs_eval[:, true_label_idx].cpu().numpy()
                 successful_attacks_eval = (predicted_indices_eval != true_label_idx)
-        return fitness_scores_eval, predicted_indices_eval, successful_attacks_eval, batch_unnorm_tensor_eval
+        return fitness_scores_eval, predicted_indices_eval, successful_attacks_eval, torch.stack(perturbed_images_unnorm_list)
 
     best_overall_fitness = -float('inf'); best_solution_params = None 
     best_perturbed_unnorm_image = None; best_prediction_idx = -1
-    fitness_scores, predicted_indices, successful_attacks, pop_images_unnorm = evaluate_population_fitness(population)
+    
+    # Initial evaluation of the population
+    fitness_scores, predicted_indices, successful_attacks, pop_images_unnorm_tensors = evaluate_population_fitness(population)
     if fitness_scores.size == 0: 
         msg = "One-Pixel Attack: Initial population evaluation failed."
         if st_status_area: st_status_area.error(msg);
@@ -1200,48 +1302,75 @@ def run_one_pixel_attack(model: nn.Module, image_unnorm_tensor: torch.Tensor, tr
 
     for generation in range(max_iter):
         if st_status_area: st_status_area.info(f"One-Pixel Attack: Generation {generation+1}/{max_iter}")
-        new_population_members_list = [] 
-        for i in range(pop_size): 
+        new_population_members_list = [] # To store members for the next generation
+        
+        for i in range(pop_size): # For each member in the current population
+            # --- Differential Evolution ---
+            # 1. Mutation
             idxs = [idx for idx in range(pop_size) if idx != i]
-            a, b, c = population[np.random.choice(idxs, 3, replace=False)]
-            mutant_vector = np.clip(a + F_de * (b - c), 0, 1) # Values for r,g,b
-            mutant_vector[0:param_dim:5] = np.clip(a[0:param_dim:5] + F_de * (b[0:param_dim:5] - c[0:param_dim:5]), 0, img_w - 1) # x
-            mutant_vector[1:param_dim:5] = np.clip(a[1:param_dim:5] + F_de * (b[1:param_dim:5] - c[1:param_dim:5]), 0, img_h - 1) # y
+            a, b, c = population[np.random.choice(idxs, 3, replace=False)] # Select 3 distinct members
             
-            trial_vector = np.zeros_like(population[i]); j_rand = np.random.randint(0, param_dim) 
+            mutant_vector = np.clip(a + F_de * (b - c), 0, 1) # General mutation for color values
+            # Specific mutation for x, y coordinates (ensure they stay within bounds)
+            mutant_vector[0:param_dim:5] = np.clip(a[0:param_dim:5] + F_de * (b[0:param_dim:5] - c[0:param_dim:5]), 0, img_w - 1)
+            mutant_vector[1:param_dim:5] = np.clip(a[1:param_dim:5] + F_de * (b[1:param_dim:5] - c[1:param_dim:5]), 0, img_h - 1)
+            
+            # 2. Crossover (Binomial)
+            trial_vector = np.zeros_like(population[i]); j_rand = np.random.randint(0, param_dim) # Ensure at least one param from mutant
             for j_param_idx in range(param_dim): 
-                if np.random.rand() < CR_de or j_param_idx == j_rand: trial_vector[j_param_idx] = mutant_vector[j_param_idx]
-                else: trial_vector[j_param_idx] = population[i, j_param_idx]
+                if np.random.rand() < CR_de or j_param_idx == j_rand:
+                    trial_vector[j_param_idx] = mutant_vector[j_param_idx]
+                else:
+                    trial_vector[j_param_idx] = population[i, j_param_idx]
+            
+            # 3. Selection
+            # Evaluate the trial vector
             trial_fitness_score_arr, trial_pred_idx_arr, trial_successful_arr, trial_img_unnorm_tensor_arr = evaluate_population_fitness(trial_vector.reshape(1, -1))
-            if trial_fitness_score_arr.size == 0: new_population_members_list.append(population[i]); continue
+            
+            if trial_fitness_score_arr.size == 0: # Evaluation failed for trial vector
+                new_population_members_list.append(population[i]) # Keep original member
+                continue
+
             trial_fitness_score_val = trial_fitness_score_arr[0]
-            if trial_fitness_score_val > fitness_scores[i]:
-                new_population_members_list.append(trial_vector); fitness_scores[i] = trial_fitness_score_val 
-                predicted_indices[i] = trial_pred_idx_arr[0]; successful_attacks[i] = trial_successful_arr[0]
-                pop_images_unnorm[i] = trial_img_unnorm_tensor_arr[0] 
-            else: new_population_members_list.append(population[i]) 
-        population = np.array(new_population_members_list) 
+            if trial_fitness_score_val > fitness_scores[i]: # If trial vector is better
+                new_population_members_list.append(trial_vector)
+                fitness_scores[i] = trial_fitness_score_val # Update fitness score for this population member
+                predicted_indices[i] = trial_pred_idx_arr[0]
+                successful_attacks[i] = trial_successful_arr[0]
+                pop_images_unnorm_tensors[i] = trial_img_unnorm_tensor_arr[0] # Update the image tensor
+            else: # Keep the original member
+                new_population_members_list.append(population[i])
+        
+        population = np.array(new_population_members_list) # Update population for next generation
+        
+        # Check for best solution so far in this generation
         current_gen_best_idx = np.argmax(fitness_scores)
         if fitness_scores[current_gen_best_idx] > best_overall_fitness:
-            best_overall_fitness = fitness_scores[current_gen_best_idx]; best_solution_params = population[current_gen_best_idx]
-            best_perturbed_unnorm_image = pop_images_unnorm[current_gen_best_idx]; best_prediction_idx = predicted_indices[current_gen_best_idx]
+            best_overall_fitness = fitness_scores[current_gen_best_idx]
+            best_solution_params = population[current_gen_best_idx]
+            best_perturbed_unnorm_image = pop_images_unnorm_tensors[current_gen_best_idx]
+            best_prediction_idx = predicted_indices[current_gen_best_idx]
+        
+        # Early stopping if a successful attack is found
         if successful_attacks[current_gen_best_idx]:
             if st_status_area: st_status_area.success(f"One-Pixel Attack: Successful attack found at generation {generation+1}!")
             break 
-    if st_status_area: st_status_area.empty() 
+    
+    if st_status_area: st_status_area.empty() # Clear status message
+    
     attack_details = None
     if best_solution_params is not None:
         pixels_data = best_solution_params.reshape(max_pixels_to_change, 5)
         coords = [(int(round(pixels_data[p,0])), int(round(pixels_data[p,1]))) for p in range(max_pixels_to_change)]
         colors_rgb01 = [tuple(pixels_data[p, 2:5]) for p in range(max_pixels_to_change)]
         attack_details = {'pixel_coords': coords, 'pixel_colors_rgb_01': colors_rgb01}
+
     return best_perturbed_unnorm_image, best_prediction_idx, attack_details
 
-# Visualize sample images
 def visualize_sample_images(dataset: Dataset, class_names_map: dict, num_samples: int = 3):
     if not dataset: print("Warning: Dataset not available for visualization."); return None
     labels_list = _get_dataset_labels(dataset)
-    unique_labels_in_dataset = sorted(list(set(map(int, labels_list)))) # Ensure int
+    unique_labels_in_dataset = sorted(list(set(map(int, labels_list))))
     temp_indices_by_class = {label_id: [] for label_id in unique_labels_in_dataset}
     for i, label_item in enumerate(labels_list): temp_indices_by_class[int(label_item)].append(i)
     class_samples = {}
@@ -1252,10 +1381,10 @@ def visualize_sample_images(dataset: Dataset, class_names_map: dict, num_samples
         samples_to_take_indices = random.sample(indices_for_class, min(len(indices_for_class), num_samples))
         for idx in samples_to_take_indices: image, _ = dataset[idx]; class_samples[label_id].append(image)
     if not class_samples: print("Warning: No samples collected for visualization."); return None
-    sorted_class_samples_items = sorted([item for item in class_samples.items() if item[1]])
+    sorted_class_samples_items = sorted([item for item in class_samples.items() if item[1]]) # Filter out classes with no samples
     num_classes_with_samples = len(sorted_class_samples_items)
     if num_classes_with_samples == 0: return None
-    fig_width = num_samples * 2.0; fig_height = num_classes_with_samples * 2.2 
+    fig_width = num_samples * 2.0; fig_height = num_classes_with_samples * 2.2 # Adjusted for better layout
     fig, axes = plt.subplots(num_classes_with_samples, num_samples, figsize=(fig_width, fig_height), squeeze=False)
     for i, (class_id, samples) in enumerate(sorted_class_samples_items):
         class_name_full = class_names_map.get(class_id, f"Class {class_id}")
@@ -1265,7 +1394,6 @@ def visualize_sample_images(dataset: Dataset, class_names_map: dict, num_samples
             if j_img_idx == 0: ax.set_title(f"{class_id}: {class_name_full[:30]}{'...' if len(class_name_full)>30 else ''}", fontsize=8, loc='left', wrap=True)
     plt.tight_layout(pad=0.2, h_pad=0.5, w_pad=0.5); return fig
 
-# Evaluate the model
 def evaluate_model(model: nn.Module, test_loader: DataLoader, device: torch.device):
     model.eval(); all_preds = []; all_labels = []
     with torch.no_grad():
@@ -1275,9 +1403,9 @@ def evaluate_model(model: nn.Module, test_loader: DataLoader, device: torch.devi
             all_preds.extend(preds.cpu().numpy()); all_labels.extend(labels_batch.cpu().numpy())
     all_preds_np = np.array(all_preds); all_labels_np = np.array(all_labels)
     accuracy = np.mean(all_preds_np == all_labels_np) if len(all_labels_np) > 0 else 0.0
-    unique_classes = sorted(list(set(map(int,all_labels_np)))) # Ensure int
-    if not unique_classes: return accuracy, np.array([]), {}, []
-    cm = confusion_matrix(all_labels_np, all_preds_np, labels=unique_classes)
+    unique_classes = sorted(list(set(map(int,all_labels_np)))) # Ensure unique classes are integers
+    if not unique_classes: return accuracy, np.array([]), {}, [] # Handle empty test set or no labels
+    cm = confusion_matrix(all_labels_np, all_preds_np, labels=unique_classes) # Use unique_classes for labels
     class_accuracy = {}
     for class_id_idx, class_id_val in enumerate(unique_classes):
         correct_predictions = cm[class_id_idx, class_id_idx]
@@ -1285,20 +1413,21 @@ def evaluate_model(model: nn.Module, test_loader: DataLoader, device: torch.devi
         class_accuracy[class_id_val] = correct_predictions / total_instances if total_instances > 0 else 0.0
     return accuracy, cm, class_accuracy, unique_classes
 
-# Plot confusion matrix
 def plot_confusion_matrix(cm: np.ndarray, all_class_names_map: dict, actual_class_ids_in_cm: list):
-    labels_for_plot = [all_class_names_map.get(class_id, f"C{class_id}") for class_id in actual_class_ids_in_cm]
+    # Ensure class IDs are integers for lookup
+    labels_for_plot = [all_class_names_map.get(int(class_id), f"C{class_id}") for class_id in actual_class_ids_in_cm]
+    
     if not labels_for_plot or cm.shape[0] != len(labels_for_plot) or cm.shape[1] != len(labels_for_plot):
         print(f"Warning: Mismatch in CM dimensions ({cm.shape}) and labels ({len(labels_for_plot)}). Using generic labels.")
         labels_for_plot_x = [f"Pred C{i}" for i in range(cm.shape[1])] 
         labels_for_plot_y = [f"True C{i}" for i in range(cm.shape[0])]
     else: labels_for_plot_x = labels_for_plot; labels_for_plot_y = labels_for_plot
+
     fig = px.imshow(cm, x=labels_for_plot_x, y=labels_for_plot_y, color_continuous_scale='Viridis',
-                    labels=dict(x="Predicted Class", y="True Class", color="Count"), text_auto=True) 
+                    labels=dict(x="Predicted Class", y="True Class", color="Count"), text_auto=True) # text_auto for values on cells
     fig.update_layout(title_text="Confusion Matrix", xaxis_tickangle=-70, yaxis_autorange="reversed", 
-                      height=max(500, 25 * len(labels_for_plot_y) + 150), width=max(600, 25 * len(labels_for_plot_x) + 200))
+                      height=max(500, 25 * len(labels_for_plot_y) + 150), width=max(600, 25 * len(labels_for_plot_x) + 200)) # Adjust size dynamically
     return fig
 
 if __name__ == '__main__':
-    # These initializations are now done inside show_module2 to ensure they run on every script execution (streamlit runs top to bottom)
     show_module2()
