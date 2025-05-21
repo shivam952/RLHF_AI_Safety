@@ -9,6 +9,8 @@ RUN pip install uv
 COPY .streamlit .streamlit
 COPY src src
 COPY pyproject.toml pyproject.toml
+# Copy application data
+COPY data /app/data
 
 # Install dependencies using uv
 RUN uv venv -p 3.13
