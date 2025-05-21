@@ -822,7 +822,7 @@ def show_module2():
 
             with attack_tabs[0]: # Custom Patch Perturbation
                 st.markdown("##### Custom Patch Perturbation")
-                st.markdown("Apply a colored patch to the image. This type of attack can be physically realizable.")
+                st.info("For this attack we just add a colored patch to an image to see if the perturbation can change the model's prediction.")
                 col_patch_params1, col_patch_params2 = st.columns(2)
                 with col_patch_params1:
                     patch_x = st.slider("Patch X Center", 0, adv_img_w-1, adv_img_w//2, key="patch_x")
@@ -861,7 +861,7 @@ def show_module2():
 
             with attack_tabs[1]: # Random Uniform Noise Attack
                 st.markdown("##### Random Uniform Noise Attack")
-                st.markdown("Adds random noise (uniformly distributed in [-1,1], then scaled by ε) to each pixel of the normalized image.")
+                st.info("This attack adds random noise to the image to see if it can change the model's prediction.")
                 MAX_NOISE = 5.0
                 epsilon_noise = st.slider("Epsilon (ε) - Noise Strength", 0.0, MAX_NOISE, 0.05, 0.001, format="%0.3f", key="randnoise_epsilon", help="Magnitude of the random noise.")
 
@@ -873,19 +873,20 @@ def show_module2():
                             perturbed_image_norm_noise, actual_noise_added = generate_random_noise_adversarial(image_tensor_norm.to(device), epsilon_noise, device)
                             st.session_state.randnoise_perturbed_image_normalized = perturbed_image_norm_noise.cpu().detach()
                             st.session_state.randnoise_noise_display = actual_noise_added.cpu().detach()
-                with col_noise_btn2:
-                    if st.button("Find Random Noise Misclassification Threshold", key="randnoise_find_threshold"):
-                        st.session_state.pop('randnoise_perturbed_image_normalized', None)
-                        noise_status_area = st.empty()
-                        with st.spinner("Searching for Random Noise threshold... This may take a moment."):
-                             threshold = find_attack_threshold(
-                                model_adv, image_tensor_norm.to(device), label_int, 
-                                attack_name="random_noise", device=device, max_eps=MAX_NOISE,
-                                st_status_area=noise_status_area
-                            )
-                        st.session_state.randnoise_threshold_result = threshold
-                        if threshold is not None: noise_status_area.success(f"Random Noise: Smallest ε for misclassification found: {threshold:.4f}")
-                        else: noise_status_area.warning(f"Random Noise: No misclassification found up to ε={MAX_NOISE}.")
+                # This kind of doesn't work well with the current setup, but leaving it here for reference
+                # with col_noise_btn2:
+                    # if st.button("Find Random Noise Misclassification Threshold", key="randnoise_find_threshold"):
+                    #     st.session_state.pop('randnoise_perturbed_image_normalized', None)
+                    #     noise_status_area = st.empty()
+                    #     with st.spinner("Searching for Random Noise threshold... This may take a moment."):
+                    #          threshold = find_attack_threshold(
+                    #             model_adv, image_tensor_norm.to(device), label_int, 
+                    #             attack_name="random_noise", device=device, max_eps=MAX_NOISE,
+                    #             st_status_area=noise_status_area
+                    #         )
+                    #     st.session_state.randnoise_threshold_result = threshold
+                    #     if threshold is not None: noise_status_area.success(f"Random Noise: Smallest ε for misclassification found: {threshold:.4f}")
+                    #     else: noise_status_area.warning(f"Random Noise: No misclassification found up to ε={MAX_NOISE}.")
 
                 if 'randnoise_threshold_result' in st.session_state and st.session_state.randnoise_threshold_result is not None:
                     st.info(f"Previously found Random Noise threshold: {st.session_state.randnoise_threshold_result:.4f}")
@@ -916,6 +917,12 @@ def show_module2():
 
             with attack_tabs[2]: # FGSM Attack
                 st.markdown("##### Fast Gradient Sign Method (FGSM)")
+                st.info("""
+                FGSM is a white-box attack that computes the gradient of the loss function
+                with respect to the input image and adds a small perturbation in the
+                direction of this gradient's sign.
+                Reference: [Goodfellow et al., "Explaining and Harnessing Adversarial Examples", arXiv:1412.6572](https://arxiv.org/abs/1412.6572)
+                """)
                 MAX_EPS = 1.0
                 st.markdown("FGSM computes the gradient of the loss w.r.t. the input, and adds a small perturbation in the gradient's sign direction.")
                 epsilon_fgsm = st.slider("Epsilon (ε) - Perturbation Strength", 0.0, MAX_EPS, 0.05, 0.001, format="%0.3f", key="fgsm_epsilon", help="Magnitude of the perturbation.")
@@ -973,7 +980,12 @@ def show_module2():
 
             with attack_tabs[3]: # One-Pixel Attack
                 st.markdown("##### One-Pixel Attack")
-                st.markdown("Attempts to fool the model by changing a single pixel, found using Differential Evolution.")
+                st.info("""
+                This attack attempts to fool the model by changing only a single pixel.
+                It uses Differential Evolution, an optimization algorithm, to find the
+                most effective pixel (location and color) to modify.
+                Reference: [Su et al., "One Pixel Attack for Fooling Deep Neural Networks", arXiv:1710.08864](https://arxiv.org/abs/1710.08864)
+                """)
                 col_op_params1, col_op_params2 = st.columns(2)
                 with col_op_params1:
                     pop_size_op = st.number_input("Population Size (DE)", 10, 200, 40, step=10, key="op_pop_size")
@@ -1034,14 +1046,8 @@ def show_module2():
         - **Vulnerability**: Deep learning models can be fooled by tiny, often imperceptible, input changes.
         - **Inherent Nature**: Adversarial vulnerability seems to be an inherent property of high-dimensional models.
         - **Beyond Accuracy**: Standard accuracy metrics are insufficient; robustness testing is vital.
-        - **Real-World Impact**: Failures in robustness can have severe consequences.
         - **Defense Challenges**: Developing effective and generalizable defenses is an ongoing research area.
-        ### Policy and Governance Considerations
-        - **Formal Verification & Certification**: Need for standards to verify and certify AI model robustness.
-        - **Standardized Testing**: Development of benchmarks and protocols for evaluating robustness.
-        - **Transparency**: Requirements for disclosing model robustness metrics.
-        - **Domain-Specific Standards**: Tailoring robustness requirements based on application risk.
-        - **Research Investment**: Increased funding for research into robust, reliable, and interpretable AI.
+        - **Robustness Transferrability**: Robustness to one type of error does not guarantee robustness to others.
         """)
 
 def train_model(model: nn.Module, train_loader: DataLoader, val_loader: DataLoader,
@@ -1132,6 +1138,8 @@ def generate_fgsm_adversarial(model: nn.Module, image_norm_batch_tensor: torch.T
 
 def generate_random_noise_adversarial(image_norm_tensor: torch.Tensor,
                                       epsilon: float, device: torch.device):
+    # For this operation use random torch seed to enable randomness
+    torch.manual_seed(np.random.default_rng().integers(0, 2**32 - 1))
     noise = (torch.rand_like(image_norm_tensor) * 2 - 1).to(device) # Noise in [-1, 1]
     scaled_noise = epsilon * noise # Scale noise by epsilon
     perturbed_image_norm = image_norm_tensor + scaled_noise
