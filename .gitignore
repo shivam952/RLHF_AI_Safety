@@ -13,8 +13,14 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 
+# personal organization
 digest.txt
-
 TODO.md
 
+# Deployment
 .env
+
+# Data
+data/gtsrb/*
+data/gtsrb_torchvision/*
+data/saved_gtsrb_models/*
