@@ -10,7 +10,7 @@ COPY .streamlit .streamlit
 COPY src src
 COPY pyproject.toml pyproject.toml
 # Copy application data
-COPY data /app/data
+COPY data data
 
 # Install dependencies using uv
 RUN uv venv -p 3.13
