@@ -1,0 +1,23 @@
+on: [push]
+
+jobs:
+  publish-hello-docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v2
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v1
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push the Docker image
+        run: |
+          # Use github.actor for username and github.repository for repo name
+          IMAGE_NAME="ghcr.io/${{ github.actor }}/${{ github.repository }}:latest"
+          
+          docker build . --tag "$IMAGE_NAME"
+          # Optional: docker run "$IMAGE_NAME" # Only include if you need to run tests
+          docker push "$IMAGE_NAME"
