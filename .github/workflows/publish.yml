@@ -8,28 +8,29 @@ jobs:
       packages: write # Needed to push to GitHub Packages (GHCR)
 
     steps:
-      - uses: actions/checkout@v4 # Use v4 for the latest features and security
+      - uses: actions/checkout@v4
 
-      - name: Set Docker image name to lowercase
-        id: set_image_name # Assign an ID to this step to reference its output
+      - name: Set Docker image name to lowercase and define full tag
+        id: set_image_name
         run: |
-          # Convert github.repository to lowercase
-          REPO_NAME_LOWERCASE=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          # Set the full image name
-          FULL_IMAGE_NAME="ghcr.io/${{ github.actor }}/$REPO_NAME_LOWERCASE:latest"
-          echo "IMAGE_NAME=$FULL_IMAGE_NAME" >> "$GITHUB_OUTPUT" # Output the variable for subsequent steps
+          # Use github.repository_owner for the GHCR owner (e.g., duncaneddy)
+          # Use lowercase github.event.repository.name for the repo name
+          REPO_NAME_LOWERCASE=$(echo "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
+          FULL_IMAGE_NAME="ghcr.io/${{ github.repository_owner }}/$REPO_NAME_LOWERCASE:latest"
+          echo "FULL_IMAGE_NAME=$FULL_IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          echo "DEBUG: Calculated image name: $FULL_IMAGE_NAME"
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3 # Use v3 for latest features
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
+          username: ${{ github.actor }} # Keep github.actor for login, as it's the valid user triggering the workflow
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and Push the Docker image
         run: |
-          # Use the image name generated in the previous step
-          IMAGE_TAG="${{ steps.set_image_name.outputs.IMAGE_NAME }}"
+          IMAGE_TAG="${{ steps.set_image_name.outputs.FULL_IMAGE_NAME }}"
+          echo "Building and pushing image: $IMAGE_TAG"
           
           docker build . --tag "$IMAGE_TAG"
           docker push "$IMAGE_TAG"
