@@ -3,11 +3,24 @@ on: [push]
 jobs:
   publish-hello-docker-image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # Needed for actions/checkout
+      packages: write # Needed to push to GitHub Packages (GHCR)
+
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4 # Use v4 for the latest features and security
+
+      - name: Set Docker image name to lowercase
+        id: set_image_name # Assign an ID to this step to reference its output
+        run: |
+          # Convert github.repository to lowercase
+          REPO_NAME_LOWERCASE=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          # Set the full image name
+          FULL_IMAGE_NAME="ghcr.io/${{ github.actor }}/$REPO_NAME_LOWERCASE:latest"
+          echo "IMAGE_NAME=$FULL_IMAGE_NAME" >> "$GITHUB_OUTPUT" # Output the variable for subsequent steps
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v1
+        uses: docker/login-action@v3 # Use v3 for latest features
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -15,9 +28,8 @@ jobs:
 
       - name: Build and Push the Docker image
         run: |
-          # Use github.actor for username and github.repository for repo name
-          IMAGE_NAME="ghcr.io/${{ github.actor }}/${{ github.repository }}:latest"
+          # Use the image name generated in the previous step
+          IMAGE_TAG="${{ steps.set_image_name.outputs.IMAGE_NAME }}"
           
-          docker build . --tag "$IMAGE_NAME"
-          # Optional: docker run "$IMAGE_NAME" # Only include if you need to run tests
-          docker push "$IMAGE_NAME"
+          docker build . --tag "$IMAGE_TAG"
+          docker push "$IMAGE_TAG"
