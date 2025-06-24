@@ -261,7 +261,7 @@ def show_module2():
     device = get_device()
     st.sidebar.success(f"Using device: {device.type.upper()}")
 
-    st.title("Module 3: Robustness of AI Models & Adversarial Attacks")
+    st.title("Module 2: Robustness of AI Models & Adversarial Attacks")
 
     if 'cfg_img_h' not in st.session_state: st.session_state.cfg_img_h = 32
     if 'cfg_img_w' not in st.session_state: st.session_state.cfg_img_w = 32
