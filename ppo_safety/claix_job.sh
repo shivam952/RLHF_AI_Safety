@@ -6,12 +6,12 @@
 # Watch:                     squeue --me ;  tail -f slurm-<jobid>.out
 ############################################################
 #SBATCH --job-name=ppo_safety
-#SBATCH --partition=c23g
+#SBATCH --partition=c23g,c25g          # H100 (CLAIX-2023) or CLAIX-2025 GPUs, whichever frees first
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=24
 #SBATCH --time=02:00:00
 #SBATCH --output=slurm-%j.out
-##SBATCH --account=<your-project>     # uncomment if you run under a project
+#SBATCH --account=rwth2171             # WestAI project: much better priority than personal quota
 
 cd "$SLURM_SUBMIT_DIR"
 source .venv/bin/activate
