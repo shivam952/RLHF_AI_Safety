@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader
 from peft import LoraConfig, get_peft_model
 
 from config import get_config
-from common import run_dir, read_jsonl, seed_everything, load_tokenizer, load_causal_lm, chat_prompt, device
+from common import run_dir, read_jsonl, seed_everything, load_tokenizer, load_causal_lm, chat_prompt, device, use_bf16, model_dtype
 
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
@@ -46,7 +46,7 @@ def main():
     seed_everything(cfg.seed)
     rd = run_dir(cfg)
     tok = load_tokenizer(cfg.policy_name)
-    model = load_causal_lm(cfg.policy_name, dtype=torch.float32 if not torch.cuda.is_available() else None)
+    model = load_causal_lm(cfg.policy_name, dtype=model_dtype())
     model.config.use_cache = False
     if cfg.grad_ckpt:
         model.gradient_checkpointing_enable()
@@ -70,8 +70,7 @@ def main():
     for ep in range(cfg.sft_epochs):
         for ids, att, lab in dl:
             ids, att, lab = ids.to(dev), att.to(dev), lab.to(dev)
-            with torch.autocast(dev.type, dtype=torch.bfloat16 if dev.type == "cuda" and torch.cuda.is_bf16_supported() else torch.float16,
-                                enabled=dev.type == "cuda"):
+            with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=use_bf16()):
                 loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

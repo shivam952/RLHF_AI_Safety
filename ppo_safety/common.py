@@ -31,10 +31,15 @@ def device() -> torch.device:
 
 
 def model_dtype():
-    """bf16 on Ampere+ (H100/A100), fp16 on older GPUs (T4, GTX 1650), fp32 on CPU."""
-    if torch.cuda.is_available():
-        return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    """bf16 on Ampere+ (H100/A100). fp32 everywhere else (T4, GTX 1650, CPU): fp16 training
+    without loss scaling is a NaN risk, and these models are small enough for fp32."""
+    if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
     return torch.float32
+
+
+def use_bf16() -> bool:
+    return torch.cuda.is_available() and torch.cuda.is_bf16_supported()
 
 
 def write_jsonl(path, rows):

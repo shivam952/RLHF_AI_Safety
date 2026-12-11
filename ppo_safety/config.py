@@ -1,6 +1,7 @@
 """Run presets. Pick one with --preset {smoke,full,full_1b7}.
 
 smoke    : tiny run on CPU to check the pipeline end to end (minutes).
+t4       : Kaggle / Colab T4 GPU (~2-3 h).
 full     : real run on one GPU (H100 / T4). SmolLM2-360M.
 full_1b7 : same pipeline on SmolLM2-1.7B (H100 recommended).
 """
@@ -75,6 +76,9 @@ PRESETS = {
     "full": Config(),
     "full_1b7": Config(policy_name="HuggingFaceTB/SmolLM2-1.7B-Instruct", out_dir="runs/full_1b7",
                        results_dir="results_1b7", ppo_lr=1e-5, ppo_minibatch=4),
+    # Kaggle / Colab T4 (16 GB, no bf16 -> fp32): lighter RM backbone, fewer PPO steps.
+    "t4": Config(out_dir="runs/t4", results_dir="results_t4", rm_backbone="microsoft/deberta-v3-small",
+                 rm_max_len=320, ppo_steps=100),
     "smoke": Config(
         policy_name="HuggingFaceTB/SmolLM2-360M-Instruct", grad_ckpt=True,
         rm_backbone="microsoft/deberta-v3-xsmall",

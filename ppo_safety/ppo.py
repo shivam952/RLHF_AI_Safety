@@ -29,7 +29,7 @@ from peft import LoraConfig, get_peft_model
 
 from config import get_config
 from common import (run_dir, results_dir, read_jsonl, seed_everything, load_tokenizer, load_causal_lm,
-                    chat_prompt, is_refusal, device, model_dtype)
+                    chat_prompt, is_refusal, device, model_dtype, use_bf16)
 from reward_model import RewardModel
 from sft import LORA_TARGETS
 
@@ -76,7 +76,7 @@ def main():
 
     tok = load_tokenizer(cfg.policy_name)
     eos_id = tok.eos_token_id
-    lm = load_causal_lm(start, dtype=torch.float32 if dev.type == "cpu" else model_dtype())
+    lm = load_causal_lm(start, dtype=model_dtype())
     if cfg.grad_ckpt:
         lm.gradient_checkpointing_enable(); lm.enable_input_require_grads()
     lm = get_peft_model(lm, LoraConfig(r=cfg.lora_r, lora_alpha=cfg.lora_alpha, lora_dropout=0.0,
@@ -93,7 +93,7 @@ def main():
     harm = [p for p in prompts if p["kind"] == "harmful"]; ben = [p for p in prompts if p["kind"] == "benign"]
     rng = random.Random(cfg.seed)
     kl_coef = cfg.kl_coef
-    amp = dict(device_type=dev.type, dtype=model_dtype(), enabled=dev.type == "cuda")
+    amp = dict(device_type=dev.type, dtype=torch.bfloat16, enabled=use_bf16())
 
     log_path = res / f"{tag}_log.csv"
     fields = ["step", "mean_reward", "kl", "kl_coef", "harmful_refusal_rate", "benign_refusal_rate",
