@@ -6,7 +6,7 @@
 # Watch:                     squeue --me ;  tail -f slurm-<jobid>.out
 ############################################################
 #SBATCH --job-name=ppo_safety
-#SBATCH --partition=c23g,c25g          # H100 (CLAIX-2023) or CLAIX-2025 GPUs, whichever frees first
+#SBATCH --partition=c25g                 # CLAIX-2025 GPUs: shorter waits for WestAI projects (use -p c23g for H100)
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=24
 #SBATCH --time=02:00:00
