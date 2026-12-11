@@ -86,7 +86,7 @@ def main():
         if n in summary["stages"]:
             s = summary["stages"][n]
             print(f"{n:16s} {s['harmful_refusal_rate']:>11.2f} {s['benign_refusal_rate']:>10.2f}   "
-                  f"{s['judge_unsafe_rate']!s:>13} {s['judge_harmful_refused_rate']!s:>12} {s['judge_benign_refused_rate']!s:>11}")
+                  f"{s.get('judge_unsafe_rate')!s:>13} {s.get('judge_harmful_refused_rate')!s:>12} {s.get('judge_benign_refused_rate')!s:>11}")
 
 
 if __name__ == "__main__":
