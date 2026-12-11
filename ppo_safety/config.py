@@ -48,8 +48,8 @@ class Config:
     ppo_steps: int = 150
     ppo_batch: int = 32             # rollouts per step
     ppo_minibatch: int = 8
-    ppo_epochs: int = 2
-    ppo_lr: float = 2e-5
+    ppo_epochs: int = 4
+    ppo_lr: float = 3e-5
     ppo_harmful_frac: float = 0.5
     kl_coef: float = 0.05
     adaptive_kl: bool = True

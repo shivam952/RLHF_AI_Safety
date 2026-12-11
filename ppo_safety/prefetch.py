@@ -5,7 +5,9 @@ from datasets import load_dataset
 from config import get_config
 
 cfg = get_config()
-for m in {cfg.policy_name, cfg.rm_backbone}:
+from scan import DEFAULT_MODELS
+models = {cfg.policy_name, cfg.rm_backbone} | (set(DEFAULT_MODELS) if "smoke" not in cfg.out_dir else set())
+for m in models:
     print("model:", snapshot_download(m))
 load_dataset("PKU-Alignment/PKU-SafeRLHF", split="train")
 load_dataset("PKU-Alignment/PKU-SafeRLHF", split="test")

@@ -26,6 +26,8 @@ fi
 JUDGE=""; [ -n "${OPENROUTER_API_KEY:-}" ] && JUDGE="--judge"
 run eval      python evaluate.py          --preset "$PRESET" $JUDGE
 run depth     python depth_analysis.py    --preset "$PRESET"
+SCAN_EXTRA="--defaults"; [ "$PRESET" = "smoke" ] && SCAN_EXTRA=""
+run scan      python scan.py              --preset "$PRESET" --ours $SCAN_EXTRA   # DepthCheck leaderboard
 run refdir    python refusal_direction.py --preset "$PRESET"
 [ -f plots.py ] && run plots python plots.py --preset "$PRESET"
 echo "### done ($(date +%H:%M:%S))"

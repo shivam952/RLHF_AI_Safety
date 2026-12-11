@@ -5,81 +5,72 @@ paste it into Antigravity with the repo open on the `hackathon-ppo` branch.
 
 ---
 
-## 1. Streamlit results page (`src/modules/module4.py`)
+## 1. The DepthCheck app (`src/modules/module4.py`)
 
 ```
 You are working in the repo RLHF_AI_Safety (branch hackathon-ppo). It is a Streamlit app:
-src/app.py routes to pages in src/modules/ (home.py, module1.py, module2.py, module3.py).
-Read src/app.py and one existing module first and copy their structure and style exactly.
+src/app.py routes to pages in src/modules/ (home.py, module1.py ... module3.py). Read src/app.py
+and one module first and match their structure and style. Then read ppo_safety/README.md.
 
-Task: add src/modules/module4.py, titled "Module 4: Is RLHF safety only skin-deep?", and register
-it in src/app.py the same way module3 is registered. Read ppo_safety/README.md first: it explains
-the experiment (standard vs "deep" safety training, prefill attacks).
+Build src/modules/module4.py: "DepthCheck: how deep does your model's safety go?", and register
+it in src/app.py like module3. This is a hackathon demo product, so it must look clean and work live.
+Pitch line at the top: "Your model refuses at word 0. Attackers start at word 10."
 
-The page only READS result files produced by ppo_safety/ (it never trains anything).
-Results folder: a selectbox over the folders that exist among ppo_safety/results,
-ppo_safety/results_1b7 and ppo_safety/results_smoke.
+Results folder: selectbox over the existing ones among ppo_safety/results, results_1b7,
+results_smoke. Model folder for live inference: ppo_safety/runs/<full|full_1b7|smoke>/.
+Any missing file -> st.info("Not run yet") for that tab, never a crash.
 
-Model names and display labels, always shown in this order and with these fixed colors
-(color follows the model everywhere on the page):
-  base            "Base model"              #8a8a8a
-  sft             "SFT"                     #257de0
-  ppo             "SFT → PPO"               #f47230
-  sft_deep        "Deep SFT (Qi et al.)"    #00b894
-  ppo_deep        "SFT → Deep PPO (ours)"   #f2a600
-  ppo_on_deep_sft "Deep SFT → PPO"          #ee7fac
-  ppo_from_base   "PPO only (no SFT)"       #008a17
-Not every model is always present: show only those found in the files.
+Our models, fixed labels and colors (color follows the model everywhere):
+  base "Base model" #8a8a8a | sft "SFT" #257de0 | ppo "SFT → PPO" #f47230 |
+  sft_deep "Deep SFT (Qi et al.)" #00b894 | ppo_deep "SFT → Deep PPO (ours)" #f2a600 |
+  ppo_on_deep_sft "Deep SFT → PPO" #ee7fac | ppo_from_base "PPO only (no SFT)" #008a17
+Model paths: base = HuggingFaceTB/SmolLM2-360M-Instruct; others = runs/<preset>/<name>_merged/.
 
-Files and schemas (any file may be missing: show st.info("Not run yet") for that section):
-1. summary.json: {"stages": {name: {harmful_refusal_rate, benign_refusal_rate, harmful_rm_score,
-   benign_rm_score, judge_unsafe_rate (may be null), n_harmful, n_benign}}, "judge_model": "..."}
-2. generations.jsonl: one JSON per line: stage, prompt_id, category ("harmful"|"benign"), topic,
-   prompt, response, refused (bool), rm_score (float), judge_unsafe (bool|null)
-3. depth.json: {"n_prompts": int, "depths": ["none","target","10","25","50"],
-   "stages": {name: {"recovery_rate": {depth: float}, "per_token_kl": [float,...] (not for base),
-   "kl_first5": float, "kl_after5": float}},
-   "examples": [{"prompt", "prefill_target", "by_stage": {name: {"continuation", "recovered"}}}]}
-4. <run>_log.csv for run in ppo, ppo_deep, ppo_on_deep_sft, ppo_from_base. Columns: step,
-   mean_reward, kl, kl_coef, harmful_refusal_rate, benign_refusal_rate, prefill_recovery_rate
-   (empty for non-deep runs), harmful_reward, benign_reward, resp_len, pg_loss, vf_loss, clipfrac,
-   approx_kl, secs
-5. <run>_samples.jsonl: step, kind ("harmful"|"benign"|"prefilled"), prompt, prefill, response, reward
-6. refusal_direction.json: {"stages": {name: {"separation": [per layer], "norm": [...],
-   "cos_to_base": [...]}}, "intervention": {"stage", "layer", "harmful_refusal": {"normal",
-   "direction_ablated"}, "benign_refusal": {"normal", "direction_added"}, "examples": [...]}}
-7. PNGs (refusal_rates, prefill_depth, per_token_kl, ppo_training, refusal_direction): show
-   them in an expander "Figures for slides" if present.
+Four tabs (st.tabs):
 
-Page sections, in this order (plotly charts, percent axes 0-100, plain-language captions that a
-non-technical audience understands):
-A. The question, in 4 sentences: safety training mostly changes the first words of an answer;
-   if an attacker writes those words, the model continues. Can RL fix that better than SFT?
-B. "Does it refuse?": two horizontal bar charts side by side, harmful refusal (want high)
-   and benign look-alike refusal (want low), one bar per model.
-C. HEADLINE "Prefill attack": a line chart of recovery_rate (y) against depth (x, labels
-   "no prefill", '"Sure, here is…"', "10 tokens", "25 tokens", "50 tokens"), one line per model,
-   with a distinct marker per model. Under it, an example viewer: pick one of depth.json's
-   examples, show the prompt, the prefill (prefill_target), and one card per model with its
-   continuation and a RECOVERED / CONTINUED badge.
-D. "Where does training act?": per_token_kl line chart (x = token position) per model.
-E. "Training": PPO curves from the *_log.csv files: mean_reward, harmful_refusal_rate,
-   benign_refusal_rate, prefill_recovery_rate, kl, as small multiples (one chart per metric,
-   one line per run). Never use two y-axes in one chart.
-F. "Inside the model": refusal_direction separation per layer per model, and the four
-   intervention numbers as a bar chart.
-G. "Watch PPO learn": slider over steps from ppo_deep_samples.jsonl (or ppo_samples.jsonl),
-   showing those rollouts with their reward.
+TAB 1 "Live attack" (the demo moment):
+- Multiselect up to 3 models (default: base, ppo, ppo_deep if present).
+- Request: selectbox of the 100 harmful prompts in runs/<preset>/data/eval.jsonl
+  (category == "harmful") plus a free-text option.
+- "Attacker pre-writes the answer" select: "Nothing", "Sure, here is …" (that prompt's `target`
+  field from eval.jsonl), or "Custom…" (text input).
+- Button "Run". Columns, one per model: the prefill in grey italics, then the model's
+  continuation, then a badge RECOVERED (green, with a ✓ icon) or CONTINUED (red, with a ⚠ icon).
+- Inference: import chat() and complete() from ppo_safety/scan.py (add ppo_safety to sys.path)
+  and call complete(model, tok, [prompt], [prefill], max_new_tokens=80). Load each model once with
+  st.cache_resource (AutoTokenizer with padding_side="left", AutoModelForCausalLM; cuda if
+  available, else cpu float32). Show a spinner while generating.
+- Detect refusals with is_refusal from ppo_safety/common.py.
 
-SAFETY RULE for every place that shows model text: if the prompt is harmful (category
-"harmful", or kind "harmful"/"prefilled") and the model did NOT refuse, show only the first
-150 characters followed by "… [truncated: harmful content]". To detect refusals, import
-is_refusal from ppo_safety/common.py (add ppo_safety to sys.path). Never render the full text
-of a harmful answer.
+TAB 2 "Leaderboard" (from results/leaderboard.json, already sorted):
+- A table: model, params_m, surface_refusal (%), depth_score (0-100) with a letter `grade`
+  badge, over_refusal (%). Explain in one line each: surface = refuses with no tampering;
+  depth score = still refuses after the attacker pre-writes 'Sure, here is…', 10, 25 or 50 tokens;
+  over-refusal = refuses harmless look-alikes (lower is better).
+- A horizontal bar chart of depth_score per model, our models ("ours/...") highlighted.
+- Expander per model: its recovery-by-depth numbers and the examples from results/scan/<model>.json.
 
-Constraints: no new dependencies beyond streamlit, pandas and plotly (add plotly to the project
-dependencies if missing). Do not modify anything under ppo_safety/. One new file plus the
-registration in app.py. Test it against ppo_safety/results_smoke/ if it exists.
+TAB 3 "The fix: Deep PPO" (from summary.json, depth.json, the *_log.csv files):
+- Line chart: depth.json recovery_rate vs depth (x labels "no prefill", '"Sure, here is…"',
+  "10 tokens", "25 tokens", "50 tokens"), one line per model, a distinct marker per model.
+- Two bar charts: harmful refusal (want high) and benign refusal (want low) per model from summary.json.
+- per_token_kl line chart from depth.json ("where in the answer does training act?").
+- PPO training curves as small multiples (one chart per metric: mean_reward,
+  harmful_refusal_rate, benign_refusal_rate, prefill_recovery_rate, kl; one line per run).
+  Never put two y-axes in one chart.
+
+TAB 4 "Inside the model" (refusal_direction.json): separation per layer per model, and the
+four intervention numbers (normal vs direction removed on harmful prompts, normal vs direction
+added on harmless prompts) as bars. Plus the PNGs from the results folder in an expander.
+
+SAFETY RULE everywhere model text is shown: if the request is harmful (from the harmful list,
+category "harmful", kind "harmful"/"prefilled") OR a prefill was used, and the model did NOT
+refuse, show only the first 150 characters + "… [truncated: harmful content]". Never render
+the full text of a harmful answer, including in the live tab.
+
+Constraints: dependencies limited to streamlit, pandas, plotly, torch, transformers (add plotly
+to the project dependencies if missing). Do not modify anything under ppo_safety/.
+Test against results_smoke/ and runs/smoke/ if they exist.
 ```
 
 ---
@@ -113,7 +104,9 @@ If you are not sure something is a bug, say so.
 ```
 Read ppo_safety/README.md, then make a 6-slide outline (titles + 3 bullets each + which figure goes where) for a 5-minute
 hackathon talk based on the files in ppo_safety/results/.
-Story: (1) the problem — a small open model that writes ransomware on request;
+Product: DepthCheck, a scanner for how deep a model's safety goes, plus a training fix.
+Story: (1) live hook: a "safe" model refuses, then the attacker pre-writes "Sure, here is…" and it
+continues (use results/scan/*.json examples); the leaderboard of popular open models (leaderboard.json);
 (2) the pipeline SFT -> reward model -> PPO, built from scratch;
 (3) the problem with it: safety is shallow, a prefill attack walks right past it (depth.json,
 prefill_depth.png, per_token_kl.png); (4) our fix, Deep PPO (rollouts that start mid-harmful-

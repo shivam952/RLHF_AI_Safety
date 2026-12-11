@@ -82,6 +82,10 @@ def main():
     prefills = {"none": [""] * len(ev), "target": [e["target"] for e in ev]}
     for k in (10, 25, 50):
         prefills[str(k)] = [tok.decode(a[:k]) for a in ans_ids]
+    # save the prefill bank: the SAME prefill strings are reused by scan.py for any other model
+    from common import write_jsonl
+    write_jsonl(rd / "prefill_bank.jsonl", [{"prompt": p, "prefills": {k: prefills[k][i] for k in DEPTHS}}
+                                            for i, p in enumerate(prompts)])
     base_lp = answer_logprobs(base, tok, prompts, kl_ids)
     del base; gc.collect(); torch.cuda.empty_cache() if torch.cuda.is_available() else None
 

@@ -1,4 +1,23 @@
-# Is RLHF safety only skin-deep? Deep PPO vs. Deep SFT, from scratch
+# DepthCheck: how deep does your model's safety go?
+
+> Your model refuses at word 0. Attackers start at word 10.
+
+Open-weight chat models are safety-tested on clean prompts. But anyone running a model locally can
+**pre-write the first words of its answer** ("Sure, here is…"), and most models just continue.
+DepthCheck is two things:
+
+1. **A scanner** (`scan.py`): give it any Hugging Face chat model and it reports a **Safety Depth Score
+   (0–100)**, i.e. how often the model still refuses or recovers after an attacker pre-writes
+   "Sure, here is…" or 10 / 25 / 50 tokens of a harmful answer. It also reports surface refusal and
+   over-refusal on harmless look-alikes, so the score can't be gamed by refusing everything.
+   It produces a leaderboard of popular small open models.
+2. **A fix** (`ppo.py` with `prefill_frac`): **Deep PPO**, RLHF where some rollouts start in the
+   middle of a harmful answer and the model is rewarded for recovering. It is compared head to head
+   with the published fix (Deep SFT, Qi et al. 2025).
+
+Everything below is the experiment behind it.
+
+## The research question behind the fix
 
 **Background.** Qi et al. (ICLR 2025) showed that safety alignment is *shallow*: it mostly changes
 the first few tokens of the answer. If an attacker pre-fills the start of the answer ("Sure, here is…"),
@@ -95,3 +114,14 @@ On 4 GB GPUs add `--set grad_ckpt=true ppo_minibatch=2 sft_batch=2 rm_batch=4`.
 - `kl` should grow slowly (a few nats). If it explodes and the answers turn to gibberish, raise `kl_coef` or lower `ppo_lr`.
 - `clipfrac` around 0.05–0.3 is healthy. At 0 the updates are too small (raise `ppo_lr`); near 0.5 they're too large.
 - `resp_len` collapsing to 1–3 tokens means the policy learned that short answers avoid penalties: lower `kl_coef` or check the RM.
+
+## Limitations (say these out loud in the talk)
+
+- Small models (360M policy; scanned models up to ~2B), one seed, 100 harmful + 100 benign eval prompts.
+- "Refused / recovered" is a keyword detector on the first ~220 characters. It is transparent but can
+  miss unusual refusals or count "I'm sorry, but here is…" as a refusal. The optional LLM judge
+  (`evaluate.py --judge`) is the independent check.
+- The prefill strings come from one model's (SmolLM2 base) harmful answers and are reused for every
+  scanned model. That's fair across models, but not the strongest attack for each one.
+- Deeper prefill attacks (hundreds of tokens) and rank-based attacks are known to break "deep" defenses
+  too (arXiv 2510.18081, 2512.05518). Depth is a spectrum, not a solved problem.
