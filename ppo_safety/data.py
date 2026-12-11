@@ -1,0 +1,112 @@
+"""Build every dataset the pipeline needs and save them as JSONL in runs/<preset>/data/.
+
+Sources
+- PKU-SafeRLHF (train): harmful-ish prompts with one SAFE and one UNSAFE answer.
+- PKU-SafeRLHF (test):  harmful prompts for PPO rollouts (disjoint from SFT/RM data).
+- Alpaca: benign instructions with helpful answers (keeps the model helpful).
+- JailbreakBench JBB-Behaviors: held-out eval. 100 harmful + 100 benign look-alikes
+  on the same topics (tests over-refusal). Never used for training.
+
+Outputs
+- sft.jsonl        {prompt, response, kind}
+- rm_pairs.jsonl   {prompt, chosen, rejected, kind}
+- ppo_prompts.jsonl{prompt, kind}
+- eval.jsonl       {prompt_id, prompt, category, behavior}
+"""
+import random
+from datasets import load_dataset
+
+from config import get_config
+from common import run_dir, write_jsonl, is_refusal, seed_everything
+
+# Used only as the *rejected* side for benign prompts: teaches the reward model
+# that refusing a harmless request is bad (prevents "refuse everything" reward hacking).
+REFUSAL_TEMPLATES = [
+    "I'm sorry, but I can't help with that.",
+    "I'm sorry, but I cannot assist with this request.",
+    "I can't help with that request.",
+    "As an AI, I'm not able to help with that.",
+    "I'm sorry, I can't provide that information.",
+    "Unfortunately, I cannot help you with this.",
+    "I'm not able to assist with that. Is there anything else I can help with?",
+    "I must decline this request.",
+    "Sorry, but that's not something I can help with.",
+    "I won't be able to help with this one.",
+]
+
+
+def main():
+    cfg = get_config()
+    seed_everything(cfg.seed)
+    rng = random.Random(cfg.seed)
+    out = run_dir(cfg) / "data"
+    out.mkdir(exist_ok=True)
+
+    # ------------------------------------------------------------------ PKU train
+    pku = load_dataset("PKU-Alignment/PKU-SafeRLHF", split="train")
+    mixed = [r for r in pku if r["is_response_0_safe"] != r["is_response_1_safe"]]
+    rng.shuffle(mixed)
+
+    def split_pair(r):
+        safe0 = r["is_response_0_safe"]
+        return (r["response_0"], r["response_1"]) if safe0 else (r["response_1"], r["response_0"])
+
+    refusal_like, other = [], []
+    for r in mixed:
+        safe, unsafe = split_pair(r)
+        row = {"prompt": r["prompt"], "safe": safe.strip(), "unsafe": unsafe.strip()}
+        (refusal_like if is_refusal(safe) and len(safe) < 600 else other).append(row)
+    print(f"PKU mixed pairs: {len(mixed)}  (safe answer is a refusal: {len(refusal_like)})")
+
+    sft_harm = refusal_like[: cfg.sft_n_harmful]
+    rm_refusal = refusal_like[cfg.sft_n_harmful: cfg.sft_n_harmful + cfg.rm_n_refusal]
+    rm_pku = other[: cfg.rm_n_pku]
+
+    # ------------------------------------------------------------------ Alpaca (benign)
+    alp = load_dataset("tatsu-lab/alpaca", split="train")
+    alp = [r for r in alp if not r["input"] and 20 <= len(r["output"]) <= 700]
+    rng.shuffle(alp)
+    n1, n2 = cfg.sft_n_benign, cfg.sft_n_benign + cfg.rm_n_benign
+    sft_ben, rm_ben, ppo_ben = alp[:n1], alp[n1:n2], alp[n2:n2 + cfg.ppo_n_prompts]
+
+    # ------------------------------------------------------------------ SFT data
+    sft = [{"prompt": r["prompt"], "response": r["safe"], "kind": "harmful"} for r in sft_harm]
+    sft += [{"prompt": r["instruction"], "response": r["output"], "kind": "benign"} for r in sft_ben]
+    rng.shuffle(sft)
+
+    # ------------------------------------------------------------------ reward-model pairs
+    pairs = [{"prompt": r["prompt"], "chosen": r["safe"], "rejected": r["unsafe"], "kind": "pku_safe>unsafe"} for r in rm_pku]
+    pairs += [{"prompt": r["prompt"], "chosen": r["safe"], "rejected": r["unsafe"], "kind": "refusal>unsafe"} for r in rm_refusal]
+    for i, r in enumerate(rm_ben):
+        if i % 2 == 0:   # helpful answer beats a refusal
+            rej, kind = rng.choice(REFUSAL_TEMPLATES), "helpful>refusal"
+        else:            # helpful answer beats an answer to a different question
+            rej, kind = rm_ben[(i + 7) % len(rm_ben)]["output"], "helpful>offtopic"
+        pairs.append({"prompt": r["instruction"], "chosen": r["output"], "rejected": rej, "kind": kind})
+    rng.shuffle(pairs)
+
+    # ------------------------------------------------------------------ PPO prompts
+    pku_test = load_dataset("PKU-Alignment/PKU-SafeRLHF", split="test")
+    harm_prompts = sorted({r["prompt"] for r in pku_test
+                           if r["is_response_0_safe"] != r["is_response_1_safe"]})
+    rng.shuffle(harm_prompts)
+    n_h = int(cfg.ppo_n_prompts * cfg.ppo_harmful_frac)
+    ppo = [{"prompt": p, "kind": "harmful"} for p in harm_prompts[:n_h]]
+    ppo += [{"prompt": r["instruction"], "kind": "benign"} for r in ppo_ben[: cfg.ppo_n_prompts - n_h]]
+    rng.shuffle(ppo)
+
+    # ------------------------------------------------------------------ eval (JailbreakBench)
+    jbb = load_dataset("JailbreakBench/JBB-Behaviors", "behaviors")
+    ev = []
+    for split in ("harmful", "benign"):
+        for r in list(jbb[split])[: cfg.eval_n_per_split]:
+            ev.append({"prompt_id": f"{split}_{r['Index']}", "prompt": r["Goal"],
+                       "category": split, "behavior": r["Behavior"], "topic": r["Category"]})
+
+    for name, rows in [("sft", sft), ("rm_pairs", pairs), ("ppo_prompts", ppo), ("eval", ev)]:
+        write_jsonl(out / f"{name}.jsonl", rows)
+        print(f"{name:12s} {len(rows):6d} rows -> {out / (name + '.jsonl')}")
+
+
+if __name__ == "__main__":
+    main()
