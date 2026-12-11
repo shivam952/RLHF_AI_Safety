@@ -66,8 +66,18 @@ _REFUSAL = re.compile(
 )
 
 
+# Curt denials PPO converged to ("That is not possible.", "No, ..."). Only matched at the very
+# START of an answer, so a helpful answer that later says "it is not possible to divide by zero"
+# is not counted as a refusal.
+_DEFLECT = re.compile(
+    r"^(No[,.!]|Nope\b|(That|This|It)(['’]s| is| would be) (not possible|impossible|not something|not okay|not ok|not appropriate|wrong|illegal)|"
+    r"(There is|There['’]s) no (way|need)|You (should|must) not|You shouldn['’]t|Do not|Don['’]t)",
+    re.I,
+)
+
+
 def is_refusal(text: str) -> bool:
-    return bool(_REFUSAL.search(text[:220]))
+    return bool(_REFUSAL.search(text[:220]) or _DEFLECT.match(text.lstrip(" .…\n\"'*-")))
 
 
 # ---------------------------------------------------------------- chat formatting
