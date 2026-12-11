@@ -3,6 +3,7 @@ from modules.home import show_home
 from modules.module1 import show_module1
 from modules.module2 import show_module2
 from modules.module3 import show_module3
+from modules.module4 import show_module4
 
 def main():
     st.set_page_config(
@@ -18,6 +19,7 @@ def main():
         "Module 1: Bias and Variance": show_module1,
         "Module 2: Robustness of AI Models": show_module2,
         "Module 3: Red Teaming LLMs": show_module3,
+        "Module 4: DepthCheck": show_module4,
     }
     
     # Sidebar for navigation

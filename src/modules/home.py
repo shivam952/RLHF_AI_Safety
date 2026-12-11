@@ -23,6 +23,10 @@ def show_home():
     #### Module 3: Red Teaming LLMs
     Learn about techniques to evaluate and test large language models to identify potential
     vulnerabilities and failure modes.
+
+    #### Module 4: DepthCheck — How Deep Does Your Model's Safety Go?
+    Test chat models against assistant-prefill attacks live, compare open models on the Safety Depth
+    Leaderboard, and explore how Deep PPO makes safety alignment survive beyond the first few tokens.
     """)
 
     
