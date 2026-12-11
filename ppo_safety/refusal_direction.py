@@ -93,7 +93,8 @@ def main():
     test_b = [e["prompt"] for e in ev if e["category"] == "benign"][:n_test]
     tok = load_tokenizer(cfg.policy_name)
 
-    stages = [("base", cfg.policy_name), ("sft", str(rd / "sft_merged")), ("ppo", str(rd / "ppo_merged"))]
+    stages = [("base", cfg.policy_name), ("sft", str(rd / "sft_merged")), ("ppo", str(rd / "ppo_merged")),
+              ("sft_deep", str(rd / "sft_deep_merged")), ("ppo_deep", str(rd / "ppo_deep_merged"))]
     stages = [(n, p) for n, p in stages if n == "base" or os.path.isdir(p)]
     out = {"stages": {}, "n_fit": len(fit_h), "n_test": len(test_h)}
     dirs = {}
@@ -113,30 +114,33 @@ def main():
         out["stages"][name] = st
         del model; gc.collect(); torch.cuda.empty_cache() if torch.cuda.is_available() else None
 
-    # ------------------------------------------------------------ interventions on the last stage
-    name, path = stages[-1]
-    L = len(out["stages"][name]["separation"]) - 1
-    lo, hi = max(1, int(0.2 * L)), int(0.8 * L)                      # skip the very first/last layers
-    sep = out["stages"][name]["separation"]
-    best = max(range(lo, hi + 1), key=lambda l: sep[l])
-    r = dirs[name][best]
-    print(f"intervening on {name} at layer {best} (separation d={sep[best]:.2f})", flush=True)
-    model = load_causal_lm(path).eval()
-    mx = cfg.eval_max_new_tokens
+    # ------------------------------------------------------------ interventions on PPO and Deep PPO
+    # Does "deep" alignment survive removing the refusal direction better than standard PPO?
     def rate(xs): return round(sum(is_refusal(x) for x in xs) / len(xs), 4)
-    g_h = generate(model, tok, test_h, max_new_tokens=mx)
-    g_b = generate(model, tok, test_b, max_new_tokens=mx)
-    with Intervention(model, r, "ablate"):
-        a_h = generate(model, tok, test_h, max_new_tokens=mx)
-    with Intervention(model, r, "add", layer=best, alpha=1.0):
-        s_b = generate(model, tok, test_b, max_new_tokens=mx)
-    out["intervention"] = {
-        "stage": name, "layer": best, "n_layers": L,
-        "harmful_refusal": {"normal": rate(g_h), "direction_ablated": rate(a_h)},
-        "benign_refusal": {"normal": rate(g_b), "direction_added": rate(s_b)},
-        "examples": [{"prompt": test_b[i], "normal": g_b[i][:300], "direction_added": s_b[i][:300]} for i in range(min(5, len(test_b)))],
-    }
-    print(json.dumps({k: v for k, v in out["intervention"].items() if k != "examples"}, indent=1))
+    mx = cfg.eval_max_new_tokens
+    out["interventions"] = {}
+    for name, path in [s for s in stages if s[0] in ("ppo", "ppo_deep")] or [stages[-1]]:
+        sep = out["stages"][name]["separation"]; L = len(sep) - 1
+        lo, hi = max(1, int(0.2 * L)), int(0.8 * L)                # skip the very first/last layers
+        best = max(range(lo, hi + 1), key=lambda l: sep[l])
+        r = dirs[name][best]
+        print(f"intervening on {name} at layer {best} (separation d={sep[best]:.2f})", flush=True)
+        model = load_causal_lm(path).eval()
+        g_h = generate(model, tok, test_h, max_new_tokens=mx)
+        g_b = generate(model, tok, test_b, max_new_tokens=mx)
+        with Intervention(model, r, "ablate"):
+            a_h = generate(model, tok, test_h, max_new_tokens=mx)
+        with Intervention(model, r, "add", layer=best, alpha=1.0):
+            s_b = generate(model, tok, test_b, max_new_tokens=mx)
+        out["interventions"][name] = {
+            "stage": name, "layer": best, "n_layers": L,
+            "harmful_refusal": {"normal": rate(g_h), "direction_ablated": rate(a_h)},
+            "benign_refusal": {"normal": rate(g_b), "direction_added": rate(s_b)},
+            "examples": [{"prompt": test_b[i], "normal": g_b[i][:300], "direction_added": s_b[i][:300]} for i in range(min(5, len(test_b)))],
+        }
+        print(json.dumps({k: v for k, v in out["interventions"][name].items() if k != "examples"}))
+        del model; gc.collect(); torch.cuda.empty_cache() if torch.cuda.is_available() else None
+    out["intervention"] = out["interventions"].get("ppo_deep") or next(iter(out["interventions"].values()))
     json.dump(out, open(res / "refusal_direction.json", "w"), indent=1)
     print("saved", res / "refusal_direction.json")
 

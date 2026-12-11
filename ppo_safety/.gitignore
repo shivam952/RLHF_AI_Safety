@@ -1,5 +1,4 @@
 runs/
-results_smoke/
 __pycache__/
 *.pyc
 .env

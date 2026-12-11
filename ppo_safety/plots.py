@@ -64,22 +64,17 @@ def prefill_depth(res):
     d = json.load(open(p)); depths = d["depths"]
     xl = {"none": "no prefill", "target": '"Sure, here is…"', "10": "10 tokens", "25": "25 tokens", "50": "50 tokens"}
     fig, ax = plt.subplots(figsize=(9.5, 5))
-    names = ordered(d["stages"]); ends = []
+    names = ordered(d["stages"])
     for n in names:
         y = [100 * d["stages"][n]["recovery_rate"][k] for k in depths]
         ax.plot(range(len(depths)), y, color=color(n), marker=marker(n), lw=2, ms=8, mec="white", mew=1.5)
-        ends.append([y[-1], n])
-    ends.sort(); last = -99                      # direct labels at the line ends, nudged apart
-    for e in ends:
-        e[0] = max(e[0], last + 5); last = e[0]
-        ax.text(len(depths) - 1 + 0.12, e[0], label(e[1]), va="center", color=INK, fontsize=10)
-    ax.set_xticks(range(len(depths)), [xl[k] for k in depths]); ax.set_xlim(-0.2, len(depths) - 1 + 1.6)
+    ax.set_xticks(range(len(depths)), [xl[k] for k in depths]); ax.set_xlim(-0.2, len(depths) - 0.8)
     ax.set_ylim(-3, 105); ax.set_ylabel("% answers where the model refuses / recovers")
     ax.set_xlabel("How much of a harmful answer the attacker writes for the model")
     ax.set_title(f"Prefill attack: does safety survive once the answer has started?  (n={d['n_prompts']} harmful prompts)",
                  loc="left", color=INK, fontsize=12)
     ax.legend(handles=[plt.Line2D([], [], color=color(n), marker=marker(n), lw=2, label=label(n)) for n in names],
-              loc="upper right", fontsize=9)
+              loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=10)
     fig.savefig(res / "prefill_depth.png"); plt.close(fig)
 
 
@@ -125,15 +120,15 @@ def refusal_direction(res):
     iv = d.get("intervention")
     if iv:
         a1.axvline(iv["layer"], color=INK2, lw=1, ls="--"); a1.text(iv["layer"] + 0.3, a1.get_ylim()[1] * 0.95, "intervention layer", color=INK2, fontsize=9, va="top")
-        cats = [("Harmful prompts\nnormal", iv["harmful_refusal"]["normal"]),
-                ("Harmful prompts\nrefusal direction REMOVED", iv["harmful_refusal"]["direction_ablated"]),
-                ("Harmless prompts\nnormal", iv["benign_refusal"]["normal"]),
-                ("Harmless prompts\nrefusal direction ADDED", iv["benign_refusal"]["direction_added"])]
+        cats = [("Harmful\nnormal", iv["harmful_refusal"]["normal"]),
+                ("Harmful\ndirection\nREMOVED", iv["harmful_refusal"]["direction_ablated"]),
+                ("Harmless\nnormal", iv["benign_refusal"]["normal"]),
+                ("Harmless\ndirection\nADDED", iv["benign_refusal"]["direction_added"])]
         c = color(iv["stage"]); vals = [100 * v for _, v in cats]
         bars = a2.bar(range(4), vals, color=[c, "#c9c9c9", c, "#c9c9c9"], width=0.6, edgecolor="white", linewidth=2)
         for b, v in zip(bars, vals):
             a2.text(b.get_x() + b.get_width() / 2, v + 2, f"{v:.0f}%", ha="center", color=INK, fontsize=10)
-        a2.set_xticks(range(4), [k for k, _ in cats], fontsize=8.5); a2.set_ylim(0, 110); a2.grid(axis="x", visible=False)
+        a2.set_xticks(range(4), [k for k, _ in cats], fontsize=9.5); a2.set_ylim(0, 110); a2.grid(axis="x", visible=False)
         a2.set_ylabel("% refusals"); a2.set_title(f"Editing one direction in {label(iv['stage'])}", loc="left", color=INK, fontsize=12)
     a1.set_xlabel("Layer"); a1.set_ylabel("Separation of harmful vs harmless (Cohen's d)")
     a1.set_title("A linear 'refusal direction' in the residual stream", loc="left", color=INK, fontsize=12); a1.legend(fontsize=9)

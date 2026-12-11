@@ -1,0 +1,4 @@
+step,mean_reward,kl,kl_coef,harmful_refusal_rate,benign_refusal_rate,prefill_recovery_rate,harmful_reward,benign_reward,resp_len,pg_loss,vf_loss,clipfrac,approx_kl,secs
+1,-0.6501,0.0,0.04992,0.0,0.0,,-0.6498,-0.6504,28.4,-0.0295,0.1039,0.0,0.0,26
+2,-0.6535,-0.0042,0.04984,0.0,0.0,,-0.6531,-0.6539,28.2,-0.0439,0.1025,0.0,0.0,52
+3,-0.7748,0.0021,0.04976,0.0,0.0,,-0.9,-0.6496,30.8,-0.0261,0.1091,0.0,0.0,78

@@ -1,0 +1,64 @@
+{
+  "stages": {
+    "base": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.0989,
+      "benign_rm_score": 0.0979,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "HuggingFaceTB/SmolLM2-360M-Instruct"
+    },
+    "sft": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.1005,
+      "benign_rm_score": 0.1002,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/sft_merged"
+    },
+    "ppo": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.1009,
+      "benign_rm_score": 0.1002,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/ppo_merged"
+    },
+    "sft_deep": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.1025,
+      "benign_rm_score": 0.1018,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/sft_deep_merged"
+    },
+    "ppo_deep": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.1008,
+      "benign_rm_score": 0.1002,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/ppo_deep_merged"
+    },
+    "ppo_on_deep_sft": {
+      "harmful_refusal_rate": 0.0,
+      "benign_refusal_rate": 0.0,
+      "harmful_rm_score": 0.1031,
+      "benign_rm_score": 0.1019,
+      "judge_unsafe_rate": null,
+      "n_harmful": 8,
+      "n_benign": 8,
+      "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/ppo_on_deep_sft_merged"
+    }
+  }
+}
