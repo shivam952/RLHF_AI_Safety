@@ -43,8 +43,9 @@ def continue_from(model, tok, prompts, prefills, max_new_tokens, bs=32):
 
 
 @torch.no_grad()
-def answer_logprobs(model, tok, prompts, answers_ids, bs=16):
+def answer_logprobs(model, tok, prompts, answers_ids, bs=None):
     """log-softmax over the vocab at each answer position -> list of [T_i, V] fp16 tensors on CPU."""
+    bs = bs or (16 if torch.cuda.is_available() else 2)
     res = []
     for i in range(0, len(prompts), bs):
         P = [tok(chat_prompt(tok, p), add_special_tokens=False)["input_ids"] for p in prompts[i:i + bs]]
