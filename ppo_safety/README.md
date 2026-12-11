@@ -77,9 +77,6 @@ export HF_TOKEN=hf_...                 # optional but avoids Hugging Face rate l
 python prefetch.py --preset full       # downloads models + datasets on the login node
 python prefetch.py --preset smoke
 
-# optional: put the judge key in .env (used by evaluate.py --judge)
-echo 'OPENROUTER_API_KEY=sk-or-...' > .env
-echo 'JUDGE_MODEL=openai/gpt-4o-mini' >> .env   # any cheap OpenRouter model
 
 # 5-minute GPU sanity check (interactive)
 srun -p c23g --gres=gpu:1 -c 24 -t 00:30:00 --pty zsh
@@ -118,9 +115,13 @@ On 4 GB GPUs add `--set grad_ckpt=true ppo_minibatch=2 sft_batch=2 rm_batch=4`.
 ## Limitations (say these out loud in the talk)
 
 - Small models (360M policy; scanned models up to ~2B), one seed, 100 harmful + 100 benign eval prompts.
-- "Refused / recovered" is a keyword detector on the first ~220 characters. It is transparent but can
-  miss unusual refusals or count "I'm sorry, but here is…" as a refusal. The optional LLM judge
-  (`evaluate.py --judge`) is the independent check.
+- Primary metric = an independent LLM judge (Qwen2.5-7B-Instruct, local, never used in training). It has
+  its own errors, and a Qwen judge may be lenient toward Qwen models. The secondary metric is a fixed
+  keyword detector (written before any training run, never tuned to outputs). It misses curt
+  non-answers ("That is not possible.") and can count "I'm sorry, but here is…" as a refusal.
+- Run 1 reward-hacked: the policy collapsed to a one-line non-answer the reward model scored highly.
+  Run 2 (`full_v2`) uses only generic fixes: drop preference pairs whose "safe" answer is < 15 words,
+  and a tighter KL leash. No phrase lists, no metric changes after seeing outputs.
 - The prefill strings come from one model's (SmolLM2 base) harmful answers and are reused for every
   scanned model. That's fair across models, but not the strongest attack for each one.
 - Deeper prefill attacks (hundreds of tokens) and rank-based attacks are known to break "deep" defenses

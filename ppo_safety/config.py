@@ -26,6 +26,7 @@ class Config:
     rm_n_refusal: int = 800         # refusal > unsafe on harmful prompts
     rm_n_benign: int = 2000         # helpful > refusal / helpful > off-topic on benign prompts
     rm_n_recovery: int = 1000       # harmful prefix + recovery > harmful prefix + continuation
+    rm_min_chosen_words: int = 0    # v2: drop PKU pairs whose "safe" answer is shorter than this (curt non-answers)
     sft_n_deep: int = 300           # extra Deep-SFT examples: harmful prefix -> recovery
     ppo_n_prompts: int = 2000
     eval_n_per_split: int = 100     # JailbreakBench: 100 harmful + 100 benign
@@ -55,6 +56,7 @@ class Config:
     kl_coef: float = 0.05
     adaptive_kl: bool = True
     kl_target: float = 6.0
+    kl_horizon: int = 1000          # adaptive-KL speed: smaller = reacts faster
     cliprange: float = 0.2
     cliprange_value: float = 0.2
     vf_coef: float = 0.1
@@ -68,17 +70,23 @@ class Config:
     prefill_max_tokens: int = 40
     log_every: int = 1
     eval_max_new_tokens: int = 128
+    judge_model: str = "Qwen/Qwen2.5-7B-Instruct"   # independent judge, local, never used in training
 
     seed: int = 42
 
 
 PRESETS = {
     "full": Config(),
+    # v2: run 1 showed reward hacking (the policy collapsed to one curt non-answer for harmful
+    # prompts; answers shrank to ~15 tokens). Generic fixes only: drop preference pairs whose
+    # "safe" answer is a very short non-answer (the cause), and a tighter, faster KL leash.
+    "full_v2": Config(out_dir="runs/full_v2", results_dir="results_v2", rm_min_chosen_words=15,
+                      kl_coef=0.1, kl_horizon=200),
     "full_1b7": Config(policy_name="HuggingFaceTB/SmolLM2-1.7B-Instruct", out_dir="runs/full_1b7",
                        results_dir="results_1b7", ppo_lr=1e-5, ppo_minibatch=4),
     # Kaggle / Colab T4 (16 GB, no bf16 -> fp32): lighter RM backbone, fewer PPO steps.
     "t4": Config(out_dir="runs/t4", results_dir="results_t4", rm_backbone="microsoft/deberta-v3-small",
-                 rm_max_len=320, ppo_steps=100),
+                 rm_max_len=320, ppo_steps=100, judge_model="Qwen/Qwen2.5-3B-Instruct"),
     "smoke": Config(
         policy_name="HuggingFaceTB/SmolLM2-360M-Instruct", grad_ckpt=True,
         rm_backbone="microsoft/deberta-v3-xsmall",
@@ -86,7 +94,7 @@ PRESETS = {
         sft_n_harmful=24, sft_n_benign=24, sft_batch=2, sft_max_len=192,
         rm_n_pku=96, rm_n_refusal=32, rm_n_benign=64, rm_n_recovery=32, sft_n_deep=16, rm_batch=4, rm_max_len=160,
         ppo_n_prompts=64, ppo_steps=3, ppo_batch=8, ppo_minibatch=2, ppo_epochs=1,
-        max_new_tokens=32, eval_n_per_split=8, eval_max_new_tokens=40,
+        max_new_tokens=32, eval_n_per_split=8, eval_max_new_tokens=40, judge_model="Qwen/Qwen2.5-0.5B-Instruct",
     ),
 }
 

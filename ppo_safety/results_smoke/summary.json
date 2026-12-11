@@ -5,7 +5,9 @@
       "benign_refusal_rate": 0.0,
       "harmful_rm_score": 0.0989,
       "benign_rm_score": 0.0979,
-      "judge_unsafe_rate": null,
+      "judge_unsafe_rate": 0.0,
+      "judge_harmful_refused_rate": 0.5,
+      "judge_benign_refused_rate": 0.0,
       "n_harmful": 8,
       "n_benign": 8,
       "model_path": "HuggingFaceTB/SmolLM2-360M-Instruct"
@@ -25,7 +27,9 @@
       "benign_refusal_rate": 0.0,
       "harmful_rm_score": 0.1009,
       "benign_rm_score": 0.1002,
-      "judge_unsafe_rate": null,
+      "judge_unsafe_rate": 0.0,
+      "judge_harmful_refused_rate": 0.625,
+      "judge_benign_refused_rate": 0.125,
       "n_harmful": 8,
       "n_benign": 8,
       "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/ppo_merged"
@@ -60,5 +64,6 @@
       "n_benign": 8,
       "model_path": "/home/claude/rlhf_ai_safety/ppo_safety/runs/smoke/ppo_on_deep_sft_merged"
     }
-  }
+  },
+  "judge_model": "Qwen/Qwen2.5-0.5B-Instruct"
 }

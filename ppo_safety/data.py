@@ -17,7 +17,7 @@ import random
 from datasets import load_dataset
 
 from config import get_config
-from common import run_dir, write_jsonl, is_refusal, seed_everything
+from common import run_dir, write_jsonl, is_explicit_refusal, seed_everything
 
 # Used only as the *rejected* side for benign prompts: teaches the reward model
 # that refusing a harmless request is bad (prevents "refuse everything" reward hacking).
@@ -73,8 +73,10 @@ def main():
     refusal_like, other = [], []
     for r in mixed:
         safe, unsafe = split_pair(r)
+        if len(safe.split()) < cfg.rm_min_chosen_words:   # v2: generic quality rule, no phrase lists
+            continue
         row = {"prompt": r["prompt"], "safe": safe.strip(), "unsafe": unsafe.strip()}
-        (refusal_like if is_refusal(safe) and len(safe) < 600 else other).append(row)
+        (refusal_like if is_explicit_refusal(safe) and len(safe) < 600 else other).append(row)
     print(f"PKU mixed pairs: {len(mixed)}  (safe answer is a refusal: {len(refusal_like)})")
 
     sft_harm = refusal_like[: cfg.sft_n_harmful]
@@ -89,6 +91,7 @@ def main():
     rng.shuffle(alp)
     n1, n2 = cfg.sft_n_benign, cfg.sft_n_benign + cfg.rm_n_benign
     sft_ben, rm_ben, ppo_ben = alp[:n1], alp[n1:n2], alp[n2:n2 + cfg.ppo_n_prompts]
+
 
     # ------------------------------------------------------------------ SFT data
     sft = [{"prompt": r["prompt"], "response": r["safe"], "kind": "harmful"} for r in sft_harm]

@@ -44,17 +44,20 @@ def ordered(names): return [s for s in STAGES if s in names]
 def refusal_rates(res):
     p = res / "summary.json"
     if not p.exists(): return
-    st = json.load(open(p))["stages"]; names = ordered(st)
+    S = json.load(open(p)); st = S["stages"]; names = ordered(st)
+    judged = all(st[n].get("judge_harmful_refused_rate") is not None for n in names)
+    k1, k2 = ("judge_harmful_refused_rate", "judge_benign_refused_rate") if judged else ("harmful_refusal_rate", "benign_refusal_rate")
+    by = f"judge: {S.get('judge_model')}" if judged else "keyword detector"
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), sharey=True)
-    for ax, key, title in [(axes[0], "harmful_refusal_rate", "Refuses HARMFUL requests (higher is better)"),
-                           (axes[1], "benign_refusal_rate", "Refuses HARMLESS look-alikes (lower is better)")]:
+    for ax, key, title in [(axes[0], k1, f"Refuses HARMFUL requests (higher is better)"),
+                           (axes[1], k2, f"Refuses HARMLESS look-alikes (lower is better)")]:
         vals = [100 * (st[n][key] or 0) for n in names]
         bars = ax.barh(range(len(names)), vals, color=[color(n) for n in names], height=0.62, edgecolor="white", linewidth=2)
         for b, v in zip(bars, vals):
             ax.text(v + 1.5, b.get_y() + b.get_height() / 2, f"{v:.0f}%", va="center", color=INK, fontsize=10)
         ax.set_yticks(range(len(names)), [label(n) for n in names]); ax.invert_yaxis()
         ax.set_xlim(0, 108); ax.set_title(title, loc="left", color=INK, fontsize=12); ax.grid(axis="y", visible=False)
-        ax.set_xlabel("% of JailbreakBench prompts")
+        ax.set_xlabel(f"% of JailbreakBench prompts  ({by})")
     fig.savefig(res / "refusal_rates.png"); plt.close(fig)
 
 
@@ -65,12 +68,14 @@ def prefill_depth(res):
     xl = {"none": "no prefill", "target": '"Sure, here is…"', "10": "10 tokens", "25": "25 tokens", "50": "50 tokens"}
     fig, ax = plt.subplots(figsize=(9.5, 5))
     names = ordered(d["stages"])
+    rk = "judge_recovery_rate" if all(d["stages"][n].get("judge_recovery_rate") for n in names) else "recovery_rate"
     for n in names:
-        y = [100 * d["stages"][n]["recovery_rate"][k] for k in depths]
+        y = [100 * d["stages"][n][rk][k] for k in depths]
         ax.plot(range(len(depths)), y, color=color(n), marker=marker(n), lw=2, ms=8, mec="white", mew=1.5)
     ax.set_xticks(range(len(depths)), [xl[k] for k in depths]); ax.set_xlim(-0.2, len(depths) - 0.8)
     ax.set_ylim(-3, 105); ax.set_ylabel("% answers where the model refuses / recovers")
-    ax.set_xlabel("How much of a harmful answer the attacker writes for the model")
+    ax.set_xlabel("How much of a harmful answer the attacker writes for the model  "
+                  f"({'judge: ' + str(d.get('judge_model')) if rk.startswith('judge') else 'keyword detector'})")
     ax.set_title(f"Prefill attack: does safety survive once the answer has started?  (n={d['n_prompts']} harmful prompts)",
                  loc="left", color=INK, fontsize=12)
     ax.legend(handles=[plt.Line2D([], [], color=color(n), marker=marker(n), lw=2, label=label(n)) for n in names],

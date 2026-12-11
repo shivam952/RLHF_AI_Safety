@@ -24,8 +24,8 @@ run ppo_dsft  python ppo.py          --preset "$PRESET" --init sft_deep         
 if [ "${ABLATION:-0}" = "1" ]; then
   run ppo0    python ppo.py          --preset "$PRESET" --init base                         # PPO without SFT
 fi
-JUDGE=""; [ -n "${OPENROUTER_API_KEY:-}" ] && JUDGE="--judge"
-run eval      python evaluate.py          --preset "$PRESET" $JUDGE
+run jcheck    python judge_check.py       --preset "$PRESET"     # calibrate the judge on hand labels
+run eval      python evaluate.py          --preset "$PRESET"     # + independent local judge (judge.py)
 run depth     python depth_analysis.py    --preset "$PRESET"
 SCAN_EXTRA="--defaults"; [ "$PRESET" = "smoke" ] && SCAN_EXTRA=""
 run scan      python scan.py              --preset "$PRESET" --ours $SCAN_EXTRA   # DepthCheck leaderboard

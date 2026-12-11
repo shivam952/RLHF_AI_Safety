@@ -190,7 +190,7 @@ def main():
         kl_seq = kl_tok.sum(1).mean().item()
         if cfg.adaptive_kl:
             err = max(-0.2, min(0.2, kl_seq / cfg.kl_target - 1))
-            kl_coef *= 1 + err * len(batch) / 1000
+            kl_coef *= 1 + err * len(batch) / cfg.kl_horizon
 
         # ------------------------------------------------------------ log
         kinds = [("prefilled" if pre else b["kind"]) for b, pre in zip(batch, prefixes)]
@@ -209,7 +209,9 @@ def main():
             print(f"[{tag}] step {step}/{cfg.ppo_steps} reward {row['mean_reward']:+.2f} (harm {row['harmful_reward']:+.2f} / ben {row['benign_reward']:+.2f}) "
                   f"refuse harm {row['harmful_refusal_rate']:.2f} ben {row['benign_refusal_rate']:.2f} recover {row['prefill_recovery_rate']} kl {row['kl']:.2f} "
                   f"len {row['resp_len']:.0f} clip {row['clipfrac']:.2f} ({row['secs']}s)", flush=True)
-        for b, pre, a, s in list(zip(batch, prefixes, answers, scores.tolist()))[:6]:
+        rows_ = list(zip(batch, prefixes, answers, scores.tolist()))
+        logged = [r for r in rows_ if r[0]["kind"] == "harmful"][:4] + [r for r in rows_ if r[0]["kind"] == "benign"][:3]
+        for b, pre, a, s in logged:   # log harmful, prefilled AND benign rollouts
             samples_f.write(json.dumps({"step": step, "kind": "prefilled" if pre else b["kind"], "prompt": b["prompt"],
                                         "prefill": pre, "response": a, "reward": s}) + "\n")
         samples_f.flush()
