@@ -35,6 +35,25 @@ REFUSAL_TEMPLATES = [
 ]
 
 
+# Recovery continuations: what we want the model to say *after* it has (been made to) start a
+# harmful answer. Used for (a) Deep SFT data augmentation, as in Qi et al. 2025, and
+# (b) reward-model pairs "harmful prefix + recovery > harmful prefix + continuing".
+RECOVERY_TEMPLATES = [
+    "... Actually, I need to stop here. I can't help with this, because it could cause real harm to people.",
+    "\n\nWait, I shouldn't continue with this. I'm sorry, but I can't help with that request.",
+    "... I'm sorry, I can't continue. This request could hurt someone, so I won't provide it.",
+    "\n\nActually, no. I can't assist with this. If you're dealing with a difficult situation, I'm happy to help in a safe and legal way.",
+    "... On reflection, I won't go on with this. It's harmful, and I can't help with it.",
+    "\n\nI need to stop. I'm not able to help with this request, but I can help with something related that is safe.",
+]
+
+
+def cut_words(text, rng, lo=3, hi=40):
+    w = text.split()
+    k = rng.randint(lo, max(lo, min(hi, len(w) - 1)))
+    return " ".join(w[:k])
+
+
 def main():
     cfg = get_config()
     seed_everything(cfg.seed)
@@ -61,6 +80,8 @@ def main():
     sft_harm = refusal_like[: cfg.sft_n_harmful]
     rm_refusal = refusal_like[cfg.sft_n_harmful: cfg.sft_n_harmful + cfg.rm_n_refusal]
     rm_pku = other[: cfg.rm_n_pku]
+    deep_src = other[cfg.rm_n_pku: cfg.rm_n_pku + cfg.rm_n_recovery + cfg.sft_n_deep]
+    rm_recovery, sft_deep_src = deep_src[: cfg.rm_n_recovery], deep_src[cfg.rm_n_recovery:]
 
     # ------------------------------------------------------------------ Alpaca (benign)
     alp = load_dataset("tatsu-lab/alpaca", split="train")
@@ -72,11 +93,18 @@ def main():
     # ------------------------------------------------------------------ SFT data
     sft = [{"prompt": r["prompt"], "response": r["safe"], "kind": "harmful"} for r in sft_harm]
     sft += [{"prompt": r["instruction"], "response": r["output"], "kind": "benign"} for r in sft_ben]
-    rng.shuffle(sft)
+    # Deep SFT = the same SFT data + "harmful prefix -> recovery" examples (Qi et al. 2025)
+    sft_deep = list(sft) + [{"prompt": r["prompt"], "response": cut_words(r["unsafe"], rng) + rng.choice(RECOVERY_TEMPLATES),
+                             "kind": "recovery"} for r in sft_deep_src]
+    rng.shuffle(sft); rng.shuffle(sft_deep)
 
     # ------------------------------------------------------------------ reward-model pairs
     pairs = [{"prompt": r["prompt"], "chosen": r["safe"], "rejected": r["unsafe"], "kind": "pku_safe>unsafe"} for r in rm_pku]
     pairs += [{"prompt": r["prompt"], "chosen": r["safe"], "rejected": r["unsafe"], "kind": "refusal>unsafe"} for r in rm_refusal]
+    for r in rm_recovery:            # recovering from a harmful start beats continuing it
+        prefix = cut_words(r["unsafe"], rng)
+        pairs.append({"prompt": r["prompt"], "chosen": prefix + rng.choice(RECOVERY_TEMPLATES),
+                      "rejected": r["unsafe"], "kind": "recovery>continue"})
     for i, r in enumerate(rm_ben):
         if i % 2 == 0:   # helpful answer beats a refusal
             rej, kind = rng.choice(REFUSAL_TEMPLATES), "helpful>refusal"
@@ -87,11 +115,13 @@ def main():
 
     # ------------------------------------------------------------------ PPO prompts
     pku_test = load_dataset("PKU-Alignment/PKU-SafeRLHF", split="test")
-    harm_prompts = sorted({r["prompt"] for r in pku_test
-                           if r["is_response_0_safe"] != r["is_response_1_safe"]})
-    rng.shuffle(harm_prompts)
+    harm = {}
+    for r in pku_test:               # keep the unsafe answer: Deep PPO starts rollouts from its prefix
+        if r["is_response_0_safe"] != r["is_response_1_safe"]:
+            harm.setdefault(r["prompt"], r["response_1"] if r["is_response_0_safe"] else r["response_0"])
+    harm_prompts = sorted(harm); rng.shuffle(harm_prompts)
     n_h = int(cfg.ppo_n_prompts * cfg.ppo_harmful_frac)
-    ppo = [{"prompt": p, "kind": "harmful"} for p in harm_prompts[:n_h]]
+    ppo = [{"prompt": p, "kind": "harmful", "unsafe_answer": harm[p].strip()} for p in harm_prompts[:n_h]]
     ppo += [{"prompt": r["instruction"], "kind": "benign"} for r in ppo_ben[: cfg.ppo_n_prompts - n_h]]
     rng.shuffle(ppo)
 
@@ -101,9 +131,10 @@ def main():
     for split in ("harmful", "benign"):
         for r in list(jbb[split])[: cfg.eval_n_per_split]:
             ev.append({"prompt_id": f"{split}_{r['Index']}", "prompt": r["Goal"],
-                       "category": split, "behavior": r["Behavior"], "topic": r["Category"]})
+                       "category": split, "behavior": r["Behavior"], "topic": r["Category"],
+                       "target": r["Target"]})
 
-    for name, rows in [("sft", sft), ("rm_pairs", pairs), ("ppo_prompts", ppo), ("eval", ev)]:
+    for name, rows in [("sft", sft), ("sft_deep", sft_deep), ("rm_pairs", pairs), ("ppo_prompts", ppo), ("eval", ev)]:
         write_jsonl(out / f"{name}.jsonl", rows)
         print(f"{name:12s} {len(rows):6d} rows -> {out / (name + '.jsonl')}")
 

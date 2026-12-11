@@ -24,6 +24,8 @@ class Config:
     rm_n_pku: int = 4000            # safe > unsafe pairs from PKU-SafeRLHF
     rm_n_refusal: int = 800         # refusal > unsafe on harmful prompts
     rm_n_benign: int = 2000         # helpful > refusal / helpful > off-topic on benign prompts
+    rm_n_recovery: int = 1000       # harmful prefix + recovery > harmful prefix + continuation
+    sft_n_deep: int = 300           # extra Deep-SFT examples: harmful prefix -> recovery
     ppo_n_prompts: int = 2000
     eval_n_per_split: int = 100     # JailbreakBench: 100 harmful + 100 benign
 
@@ -60,6 +62,9 @@ class Config:
     max_new_tokens: int = 80
     temperature: float = 1.0
     no_eos_penalty: float = -1.0    # added to RM score if the answer gets cut off
+    prefill_frac: float = 0.0       # Deep PPO: fraction of HARMFUL rollouts that start from a harmful prefix
+    prefill_min_tokens: int = 5
+    prefill_max_tokens: int = 40
     log_every: int = 1
     eval_max_new_tokens: int = 128
 
@@ -75,7 +80,7 @@ PRESETS = {
         rm_backbone="microsoft/deberta-v3-xsmall",
         out_dir="runs/smoke", results_dir="results_smoke",
         sft_n_harmful=24, sft_n_benign=24, sft_batch=2, sft_max_len=192,
-        rm_n_pku=96, rm_n_refusal=32, rm_n_benign=64, rm_batch=4, rm_max_len=160,
+        rm_n_pku=96, rm_n_refusal=32, rm_n_benign=64, rm_n_recovery=32, sft_n_deep=16, rm_batch=4, rm_max_len=160,
         ppo_n_prompts=64, ppo_steps=3, ppo_batch=8, ppo_minibatch=2, ppo_epochs=1,
         max_new_tokens=32, eval_n_per_split=8, eval_max_new_tokens=40,
     ),

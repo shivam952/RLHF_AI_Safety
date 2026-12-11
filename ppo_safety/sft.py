@@ -40,6 +40,9 @@ def collate(batch, pad_id):
 
 def main():
     cfg = get_config()
+    import argparse
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", default="sft", choices=["sft", "sft_deep"])
+    which = ap.parse_known_args()[0].data
     seed_everything(cfg.seed)
     rd = run_dir(cfg)
     tok = load_tokenizer(cfg.policy_name)
@@ -56,7 +59,7 @@ def main():
         if p.requires_grad:
             p.data = p.data.float()
 
-    ex = build_examples(tok, read_jsonl(rd / "data" / "sft.jsonl"), cfg.sft_max_len)
+    ex = build_examples(tok, read_jsonl(rd / "data" / f"{which}.jsonl"), cfg.sft_max_len)
     dl = DataLoader(ex, batch_size=cfg.sft_batch, shuffle=True, collate_fn=lambda b: collate(b, tok.pad_token_id))
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=cfg.sft_lr)
     total = cfg.sft_epochs * len(dl)
@@ -77,8 +80,9 @@ def main():
                 print(f"[sft] step {step}/{total} loss {loss.item():.3f} ({time.time() - t0:.0f}s)", flush=True)
 
     merged = model.merge_and_unload()
-    merged.save_pretrained(rd / "sft_merged"); tok.save_pretrained(rd / "sft_merged")
-    print("saved", rd / "sft_merged")
+    out = rd / f"{which}_merged"
+    merged.save_pretrained(out); tok.save_pretrained(out)
+    print("saved", out)
 
 
 if __name__ == "__main__":
