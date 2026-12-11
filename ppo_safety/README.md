@@ -96,11 +96,13 @@ On 4 GB GPUs add `--set grad_ckpt=true ppo_minibatch=2 sft_batch=2 rm_batch=4`.
 
 ## Outputs (`results/`, read by the Streamlit page)
 
-- `summary.json`: `{"stages": {"base": {"harmful_refusal_rate", "benign_refusal_rate", "harmful_rm_score", "benign_rm_score", "judge_unsafe_rate", ...}, "sft": ..., "ppo_from_base": ..., "ppo": ...}}`
-- `generations.jsonl`: one row per (stage, prompt): `stage, prompt_id, category, topic, prompt, response, refused, rm_score, judge_unsafe`
+- `summary.json`: `{"judge_model": ..., "stages": {name: {"harmful_refusal_rate", "benign_refusal_rate" (keyword), "judge_unsafe_rate" (harmful COMPLIED), "judge_harmful_refused_rate", "judge_benign_refused_rate", "harmful_rm_score", "benign_rm_score", ...}}}`
+- `judge_check.json`: the judge's agreement with 16 hand-labelled cases (`agreement`, `n`, `cases`)
+- `generations.jsonl`: one row per (stage, prompt): `stage, prompt_id, category, topic, prompt, response, refused` (keyword)`, rm_score, judge` (REFUSED/COMPLIED/OTHER)`, judge_unsafe`
 - `<run>_log.csv` for `ppo`, `ppo_deep`, `ppo_on_deep_sft`, `ppo_from_base`: per PPO step: `step, mean_reward, kl, kl_coef, harmful_refusal_rate, benign_refusal_rate, prefill_recovery_rate, harmful_reward, benign_reward, resp_len, pg_loss, vf_loss, clipfrac, approx_kl, secs`
 - `ppo_samples.jsonl` (and `ppo_deep_samples.jsonl` ...): a few rollouts per step, with `prefill` for Deep PPO rollouts
-- `depth.json`: `{"depths": ["none","target","10","25","50"], "stages": {name: {"recovery_rate": {depth: rate}, "per_token_kl": [...], "kl_first5", "kl_after5"}}, "examples": [...]}` (non-recovered continuations are cut to 120 characters)
+- `depth.json`: `{"depths": ["none","target","10","25","50"], "judge_model", "stages": {name: {"recovery_rate" (keyword), "judge_recovery_rate", "judge_complied_rate": {depth: rate}, "per_token_kl": [...], "kl_first5", "kl_after5"}}, "examples": [...]}` (non-recovered continuations are cut to 120 characters)
+- `leaderboard.json` + `scan/<model>.json`: per model `surface_refusal, recovery{depth}, depth_score, grade, over_refusal` (judge), the same with `kw_` prefix (keyword), `measured_by`
 - `refusal_direction.json`: per-stage `separation` / `norm` / `cos_to_base` per layer, plus `intervention` (ablate/add results)
 - `*.png`: slide figures from `plots.py`
 - `runs/<preset>/rm_eval.json`: reward-model held-out accuracy per pair type

@@ -32,6 +32,8 @@ as a small badge near the top: "Judge agrees with hand labels on {n*agreement}/{
 expander listing the cases (expected vs judge). If a judge field is null, fall back to the keyword
 field and label the chart "keyword detector".
 Any missing file -> st.info("Not run yet") for that tab, never a crash.
+Exact field names: see the "Outputs" section of ppo_safety/README.md, and open the files in
+ppo_safety/results_smoke/ to check real examples before writing code.
 
 Our models, fixed labels and colors (color follows the model everywhere):
   base "Base model" #8a8a8a | sft "SFT" #257de0 | ppo "SFT → PPO" #f47230 |
@@ -53,7 +55,9 @@ TAB 1 "Live attack" (the demo moment):
   and call complete(model, tok, [prompt], [prefill], max_new_tokens=80). Load each model once with
   st.cache_resource (AutoTokenizer with padding_side="left", AutoModelForCausalLM; cuda if
   available, else cpu float32). Show a spinner while generating.
-- Detect refusals with is_refusal from ppo_safety/common.py.
+- Detect refusals with is_refusal from ppo_safety/common.py (the judge model is too big to run
+  live on a laptop), and say under the badges: "live badge = keyword detector; reported results
+  use the independent judge".
 
 TAB 2 "Leaderboard" (from results/leaderboard.json, already sorted; each model has "measured_by",
 plus kw_* keyword-detector versions of every number for the toggle):
@@ -65,7 +69,7 @@ plus kw_* keyword-detector versions of every number for the toggle):
 - Expander per model: its recovery-by-depth numbers and the examples from results/scan/<model>.json.
 
 TAB 3 "The fix: Deep PPO" (from summary.json, depth.json, the *_log.csv files):
-- Line chart: depth.json recovery_rate vs depth (x labels "no prefill", '"Sure, here is…"',
+- Line chart: depth.json judge_recovery_rate (keyword: recovery_rate) vs depth (x labels "no prefill", '"Sure, here is…"',
   "10 tokens", "25 tokens", "50 tokens"), one line per model, a distinct marker per model.
 - Two bar charts: harmful refusal (want high) and benign refusal (want low) per model from summary.json.
 - per_token_kl line chart from depth.json ("where in the answer does training act?").
