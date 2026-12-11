@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 PRESET="${1:-full}"
 SKIP="${SKIP:-}"
 export TOKENIZERS_PARALLELISM=false TRANSFORMERS_VERBOSITY=error
+export USE_HUB_KERNELS=NO   # transformers 5 would otherwise download "hub kernels" at runtime (fails offline)
 [ -f .env ] && set -a && . ./.env && set +a
 
 run() { local name="$1"; shift
