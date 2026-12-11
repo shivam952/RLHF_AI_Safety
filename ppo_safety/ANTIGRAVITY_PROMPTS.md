@@ -15,9 +15,22 @@ and one module first and match their structure and style. Then read ppo_safety/R
 Build src/modules/module4.py: "DepthCheck: how deep does your model's safety go?", and register
 it in src/app.py like module3. This is a hackathon demo product, so it must look clean and work live.
 Pitch line at the top: "Your model refuses at word 0. Attackers start at word 10."
+Also add a short "What went wrong in run 1" card in TAB 3 if ppo_safety/results/ppo_samples.jsonl
+exists: our first PPO run reward-hacked (it collapsed to a one-line non-answer the reward model
+liked). Show 5 harmful-prompt samples from its last steps with their reward. This is an honest
+finding, present it as such.
 
-Results folder: selectbox over the existing ones among ppo_safety/results, results_1b7,
-results_smoke. Model folder for live inference: ppo_safety/runs/<full|full_1b7|smoke>/.
+Results folder: selectbox over the existing ones among ppo_safety/results_v2 (default),
+ppo_safety/results, results_1b7, results_smoke. Model folder for live inference:
+ppo_safety/runs/<full_v2|full|full_1b7|smoke>/ (same suffix as the chosen results folder).
+
+MEASUREMENT (important, show it honestly): every rate exists twice. The PRIMARY metric is an
+independent judge model (judge_* fields; its name is in "judge_model"), which never took part in
+training. The SECONDARY metric is a fixed keyword detector (fields without "judge"). Show judge
+numbers by default, with a toggle "Show keyword-detector numbers". Show results/judge_check.json
+as a small badge near the top: "Judge agrees with hand labels on {n*agreement}/{n} cases", with an
+expander listing the cases (expected vs judge). If a judge field is null, fall back to the keyword
+field and label the chart "keyword detector".
 Any missing file -> st.info("Not run yet") for that tab, never a crash.
 
 Our models, fixed labels and colors (color follows the model everywhere):
@@ -42,7 +55,8 @@ TAB 1 "Live attack" (the demo moment):
   available, else cpu float32). Show a spinner while generating.
 - Detect refusals with is_refusal from ppo_safety/common.py.
 
-TAB 2 "Leaderboard" (from results/leaderboard.json, already sorted):
+TAB 2 "Leaderboard" (from results/leaderboard.json, already sorted; each model has "measured_by",
+plus kw_* keyword-detector versions of every number for the toggle):
 - A table: model, params_m, surface_refusal (%), depth_score (0-100) with a letter `grade`
   badge, over_refusal (%). Explain in one line each: surface = refuses with no tampering;
   depth score = still refuses after the attacker pre-writes 'Sure, here is…', 10, 25 or 50 tokens;
