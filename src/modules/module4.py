@@ -26,10 +26,16 @@ if str(PPO_SAFETY_DIR) not in sys.path:
 # Candidate (results_folder_name, run_preset_name) in priority order; results_v2 is default
 PRESET_OPTIONS = [
     ("results_v2", "full_v2"),
+    ("results_v2_adv", "full_v2"),   # same trained models, AdvBench test set
     ("results", "full"),
     ("results_1b7", "full_1b7"),
     ("results_smoke", "smoke"),
 ]
+
+RESULTS_LABELS = {
+    "results_v2": "Test set: JailbreakBench (main)",
+    "results_v2_adv": "Test set: AdvBench (unseen, same models)",
+}
 
 # Fixed model order, display labels, colors, and Plotly marker symbols (color follows the model everywhere)
 MODEL_SPECS = {
@@ -2159,7 +2165,7 @@ def show_module4():
                 "Results folder",
                 options=list(range(len(existing_presets))),
                 index=0,
-                format_func=lambda i: f"{existing_presets[i][0]}  (models: runs/{existing_presets[i][1]}/)",
+                format_func=lambda i: RESULTS_LABELS.get(existing_presets[i][0], f"{existing_presets[i][0]}  (models: runs/{existing_presets[i][1]}/)"),
                 key="dc_results_folder_select",
             )
             res_name, run_suffix = existing_presets[preset_idx]
