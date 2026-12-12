@@ -55,7 +55,7 @@ MODEL_SPECS = {
         "marker": "diamond",
     },
     "sft_deep": {
-        "label": "Deep SFT (Qi et al.)",
+        "label": "Deep SFT (after Qi et al.)",
         "color": "#00b894",
         "marker": "triangle-up",
     },
