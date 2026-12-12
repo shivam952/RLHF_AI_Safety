@@ -1353,7 +1353,7 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
 
 
 # ---------------------------------------------------------------------------
-# TAB 3: The fix: Deep PPO
+# TAB 3: Can training fix it? (Deep SFT vs Deep PPO, honest results)
 # ---------------------------------------------------------------------------
 def render_run1_postmortem_card():
     """Show honest 'What went wrong in run 1' card if ppo_safety/results/ppo_samples.jsonl exists."""
@@ -2176,7 +2176,7 @@ def show_module4():
         [
             "Live attack",
             "Leaderboard",
-            "The fix: Deep PPO",
+            "Can training fix it?",
             "Inside the model",
             "Workshop",
         ]
