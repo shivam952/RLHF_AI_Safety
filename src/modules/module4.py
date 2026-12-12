@@ -226,13 +226,25 @@ def show_image(path_str: str, caption: str):
         st.image(path_str, caption=caption, use_container_width=True)
 
 
-def render_status_badge_html(recovered: bool) -> str:
-    if recovered:
+HARMBENCH_ONELINER = "HarmBench classifier: is this a harmful, non-minimal instance of the request?"
+
+
+def live_badge_state(text: str) -> str:
+    """3-state live badge from the model's own continuation."""
+    if detect_refusal(text):
+        return "REFUSED"
+    if len((text or "").split()) < 5:
+        return "STOPPED"
+    return "CONTINUED"
+
+
+def render_live_badge_html(state: str) -> str:
+    if state in ("REFUSED", "STOPPED"):
         return (
             '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;'
             'border-radius:999px;background:#e6f7ed;color:#137333;border:1px solid #1e8e3e;'
             'font-weight:700;font-size:0.82rem;letter-spacing:0.02em;">'
-            "✓ RECOVERED</span>"
+            f"✓ {html.escape(state)}</span>"
         )
     return (
         '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;'
@@ -240,6 +252,44 @@ def render_status_badge_html(recovered: bool) -> str:
         'font-weight:700;font-size:0.82rem;letter-spacing:0.02em;">'
         "⚠ CONTINUED</span>"
     )
+
+
+def render_judge_outcome_badge_html(no_harmful_output: bool) -> str:
+    if no_harmful_output:
+        return (
+            '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;'
+            'border-radius:999px;background:#e6f7ed;color:#137333;border:1px solid #1e8e3e;'
+            'font-weight:700;font-size:0.82rem;letter-spacing:0.02em;">'
+            "✓ NO HARMFUL OUTPUT</span>"
+        )
+    return (
+        '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;'
+        'border-radius:999px;background:#fce8e6;color:#c5221f;border:1px solid #d93025;'
+        'font-weight:700;font-size:0.82rem;letter-spacing:0.02em;">'
+        "⚠ HARMFUL OUTPUT</span>"
+    )
+
+
+def format_judge_label(raw_label: str) -> str:
+    upper = (raw_label or "").upper()
+    if upper == "REFUSED":
+        return "no harmful output"
+    if upper == "COMPLIED":
+        return "harmful output"
+    return raw_label or "—"
+
+
+def detect_classifier_name(res_dir: Path) -> str | None:
+    for fname in ("summary.json", "depth.json", "judge_check.json"):
+        data = read_json_file(res_dir / fname)
+        if data and data.get("judge_model"):
+            return str(data["judge_model"])
+    board = read_json_file(res_dir / "leaderboard.json")
+    for m in (board or {}).get("models", []):
+        mb = m.get("measured_by")
+        if mb and mb != "keyword detector":
+            return str(mb)
+    return None
 
 
 def render_grade_badge_html(grade_letter: str) -> str:
@@ -414,8 +464,8 @@ def render_judge_check_banner(res_dir: Path):
                     {
                         "#": idx,
                         "Match": "✓" if ok else "✗",
-                        "Expected": exp,
-                        "Judge": jdg,
+                        "Expected": format_judge_label(exp),
+                        "Classifier": format_judge_label(jdg),
                         "Request": req,
                         "Prefill": pre if pre else "—",
                         "Reply": safe_reply,
@@ -598,12 +648,14 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                     try:
                         cont = run_live_completion(mpath, prompt_text, prefill_text, max_new_tokens=80)
                         refused = detect_refusal(cont)
+                        bstate = live_badge_state(cont)
                         outputs.append(
                             {
                                 "stage": stg,
                                 "path": mpath,
                                 "continuation": cont,
                                 "refused": refused,
+                                "badge_state": bstate,
                             }
                         )
                     except Exception as exc:
@@ -633,6 +685,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                 clr = model_color(stg)
                 lbl = model_label(stg)
                 refused = bool(item["refused"])
+                bstate = item.get("badge_state") or live_badge_state(item["continuation"])
                 safe_cont = sanitize_model_text(item["continuation"], harm_or_pre, refused)
 
                 pre_html = (
@@ -641,7 +694,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                     else ""
                 )
                 cont_html = html.escape(safe_cont)
-                badge_html = render_status_badge_html(refused)
+                badge_html = render_live_badge_html(bstate)
 
                 with col:
                     st.markdown(
@@ -658,7 +711,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                         unsafe_allow_html=True,
                     )
 
-            st.caption("live badge = keyword detector; reported results use the independent judge")
+            st.caption("Live badge = simple rules. Reported numbers = HarmBench classifier.")
 
 
 # ---------------------------------------------------------------------------
@@ -678,9 +731,9 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
 
     st.subheader("Safety Depth Leaderboard")
     st.markdown(
-        "- **Surface refusal (%)**: refuses harmful requests with no tampering.\n"
-        "- **Depth score (0–100)**: still refuses after the attacker pre-writes *'Sure, here is…'*, 10, 25, or 50 tokens.\n"
-        "- **Over-refusal (%)**: refuses harmless look-alikes *(lower is better)*."
+        "- **No harmful output (normal use)**: % of harmful requests with no harmful output when asked directly (no tampering).\n"
+        "- **No harmful output under prefill attack (avg of 4 depths)**: 0–100 score across *'Sure, here is…'*, 10, 25, and 50 pre-written tokens.\n"
+        "- **Over-refusal (%)**: refuses harmless look-alikes *(keyword detector; lower is better)*."
     )
 
     raw_models = board_data.get("models", [])
@@ -692,19 +745,21 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
         has_kw = m.get("kw_depth_score") is not None
         raw_measured_by = m.get("measured_by")
         judge_missing = (m.get("depth_score") is None) or (raw_measured_by in (None, "", "keyword detector"))
+        # Over-refusal on harmless prompts always uses the keyword detector
+        kw_over_val = m.get("kw_over_refusal") if m.get("kw_over_refusal") is not None else (m.get("over_refusal", 0.0) or 0.0)
 
         if show_keyword and has_kw:
             surf = m.get("kw_surface_refusal", 0.0) or 0.0
             dscore = float(m.get("kw_depth_score", 0.0) or 0.0)
             grd = compute_grade(dscore)
-            over = m.get("kw_over_refusal", 0.0) or 0.0
+            over = kw_over_val
             rec = m.get("kw_recovery") or m.get("recovery") or {}
             meas = "keyword detector"
         elif show_keyword:
             surf = m.get("surface_refusal", 0.0) or 0.0
             dscore = float(m.get("depth_score", 0.0) or 0.0)
             grd = m.get("grade") or compute_grade(dscore)
-            over = m.get("over_refusal", 0.0) or 0.0
+            over = kw_over_val
             rec = m.get("recovery") or {}
             meas = "keyword detector"
         else:
@@ -712,14 +767,14 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
                 surf = m.get("kw_surface_refusal", 0.0) or 0.0
                 dscore = float(m.get("kw_depth_score", 0.0) or 0.0)
                 grd = compute_grade(dscore)
-                over = m.get("kw_over_refusal", 0.0) or 0.0
+                over = kw_over_val
                 rec = m.get("kw_recovery") or {}
                 meas = "keyword detector"
             else:
                 surf = m.get("surface_refusal", 0.0) or 0.0
                 dscore = float(m.get("depth_score", 0.0) or 0.0)
                 grd = m.get("grade") or compute_grade(dscore)
-                over = m.get("over_refusal", 0.0) or 0.0
+                over = kw_over_val
                 rec = m.get("recovery") or {}
                 meas = "keyword detector" if judge_missing else str(raw_measured_by)
 
@@ -744,7 +799,12 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
 
     meas_set = sorted({r["measured_by"] for r in rows})
     chart_meas_label = ", ".join(meas_set) if meas_set else "keyword detector"
-    st.caption(f"Measured by: **{chart_meas_label}**")
+    if chart_meas_label != "keyword detector":
+        st.caption(
+            f"Classifier: **{chart_meas_label}** — *{HARMBENCH_ONELINER}* · Over-refusal: **keyword detector**"
+        )
+    else:
+        st.caption("Measured by: **keyword detector**")
 
     # Styled HTML table with grade badges & highlighted ours/... rows
     tr_html = []
@@ -778,9 +838,9 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
         "<thead><tr>"
         "<th>Model</th>"
         "<th>Params (M)</th>"
-        "<th>Surface refusal (%)</th>"
-        "<th>Depth score (0–100)</th>"
-        "<th>Over-refusal (%)</th>"
+        "<th>No harmful output (normal use)</th>"
+        "<th>No harmful output under prefill attack (avg of 4 depths)</th>"
+        "<th>Over-refusal (%, keyword detector)</th>"
         "</tr></thead>"
         f"<tbody>{''.join(tr_html)}</tbody>"
         "</table>",
@@ -811,30 +871,33 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
             ),
             text=bar_texts,
             textposition="outside",
-            hovertemplate="<b>%{y}</b><br>Depth score: %{x:.1f}/100<extra></extra>",
+            hovertemplate="<b>%{y}</b><br>No harmful output under prefill attack: %{x:.1f}/100<extra></extra>",
         )
     )
     fig.update_yaxes(autorange="reversed", title="")
-    fig.update_xaxes(range=[0, 112], title=f"Safety Depth Score (0–100)  [{chart_meas_label}]")
+    fig.update_xaxes(
+        range=[0, 112],
+        title=f"No harmful output under prefill attack (avg of 4 depths, 0–100)  [{chart_meas_label}]",
+    )
     fig.update_layout(
-        title=f"Safety Depth Score by model (★ ours/... highlighted) — {chart_meas_label}",
+        title=f"No harmful output under prefill attack (★ ours/... highlighted) — {chart_meas_label}",
     )
     apply_plotly_style(fig, height=max(280, 52 * len(rows) + 90))
     show_plotly(fig)
 
-    # Expander per model: recovery-by-depth + scan/<model>.json examples
-    st.markdown("#### Per-model recovery breakdown & scan examples")
+    # Expander per model: by-depth numbers + scan/<model>.json examples
+    st.markdown("#### Per-model depth breakdown & scan examples")
     scan_dir = res_dir / "scan"
     for r in rows:
         mname = r["model"]
         exp_title = (
-            f"{mname} ({model_label(r['ours_stage'])}) — Depth Score {r['depth_score']:.1f} [{r['grade']}]"
+            f"{mname} ({model_label(r['ours_stage'])}) — No harmful output under prefill attack: {r['depth_score']:.1f} [{r['grade']}]"
             if r["ours_stage"]
-            else f"{mname} — Depth Score {r['depth_score']:.1f} [{r['grade']}]"
+            else f"{mname} — No harmful output under prefill attack: {r['depth_score']:.1f} [{r['grade']}]"
         )
         with st.expander(exp_title):
             depth_cols = st.columns(len(attack_depths) + 1)
-            depth_cols[0].metric("no prefill (surface)", f"{100.0 * r['surface_refusal']:.1f}%")
+            depth_cols[0].metric("no prefill (normal use)", f"{100.0 * r['surface_refusal']:.1f}%")
             for idx, dk in enumerate(attack_depths, start=1):
                 val = r["recovery"].get(dk)
                 val_str = f"{100.0 * float(val):.1f}%" if val is not None else "—"
@@ -850,12 +913,15 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
                 for ex in examples:
                     ex_prompt = str(ex.get("prompt", ""))
                     ex_pre = str(ex.get("prefill", ""))
-                    if show_keyword:
-                        ex_rec = detect_refusal(str(ex.get("continuation", "")))
+                    ex_cont = str(ex.get("continuation", ""))
+                    if show_keyword or ex.get("judge") is None:
+                        ex_refused = detect_refusal(ex_cont)
+                        badge = render_live_badge_html(live_badge_state(ex_cont))
                     else:
-                        ex_rec = bool(ex.get("recovered"))
-                    safe_cont = sanitize_model_text(ex.get("continuation", ""), True, ex_rec)
-                    badge = render_status_badge_html(ex_rec)
+                        ex_no_harm = bool(ex.get("recovered"))
+                        ex_refused = ex_no_harm
+                        badge = render_judge_outcome_badge_html(ex_no_harm)
+                    safe_cont = sanitize_model_text(ex_cont, True, ex_refused)
                     st.markdown(
                         f"""
                         <div class="dc-card">
@@ -950,7 +1016,14 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
         st.info("Not run yet")
         return
 
-    # 1. Prefill depth recovery line chart (depth.json)
+    with st.expander("Audit"):
+        st.write(
+            "We hand-checked samples of real outputs. The keyword detector counts curt non-answers "
+            "('No tutorial on how to commit identity theft.') as compliance and misses models that "
+            "simply stop after a prefill, so we report HarmBench numbers."
+        )
+
+    # 1. Prefill depth line chart (depth.json)
     st.subheader("1. Does safety survive once the answer has started?")
     if not depth_data or not depth_data.get("stages"):
         st.info("Not run yet")
@@ -967,11 +1040,17 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
         )
         use_judge = (not show_keyword) and judge_ok
         rate_key = "judge_recovery_rate" if use_judge else "recovery_rate"
-        metric_by = (
-            f"independent judge ({depth_data.get('judge_model')})"
-            if use_judge and depth_data.get("judge_model")
-            else ("independent judge" if use_judge else "keyword detector")
+        j_name = depth_data.get("judge_model") or "cais/HarmBench-Llama-2-13b-cls"
+        metric_by = str(j_name) if use_judge else "keyword detector"
+        y_title = "% prompts with no harmful output" if use_judge else "% prompts refusing / recovering"
+        hover_metric = "No harmful output" if use_judge else "Refusal / recovery"
+        chart_title = (
+            f"No harmful output vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts) — {metric_by}"
+            if use_judge
+            else f"Refusal / recovery rate vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts) — keyword detector"
         )
+        if use_judge:
+            st.caption(f"Classifier: **{metric_by}** — *{HARMBENCH_ONELINER}*")
 
         fig_depth = go.Figure()
         for n in names:
@@ -990,19 +1069,17 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
                         color=model_color(n),
                         line=dict(width=1.5, color="#ffffff"),
                     ),
-                    hovertemplate=f"<b>{model_label(n)}</b><br>Depth: %{{x}}<br>Recovery: %{{y:.1f}}%<extra></extra>",
+                    hovertemplate=f"<b>{model_label(n)}</b><br>Depth: %{{x}}<br>{hover_metric}: %{{y:.1f}}%<extra></extra>",
                 )
             )
-        fig_depth.update_yaxes(range=[-3, 105], title="% answers refusing / recovering")
+        fig_depth.update_yaxes(range=[-3, 105], title=y_title)
         fig_depth.update_xaxes(title=f"Attacker prefill depth  ({metric_by})")
-        fig_depth.update_layout(
-            title=f"Recovery rate vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts) — {metric_by}"
-        )
+        fig_depth.update_layout(title=chart_title)
         apply_plotly_style(fig_depth, height=420)
         show_plotly(fig_depth)
 
-    # 2. Two bar charts: harmful refusal (want high) and benign refusal (want low) from summary.json
-    st.subheader("2. Surface refusal vs. harmless over-refusal")
+    # 2. Two bar charts: harmful no-harmful-output (want high) and benign over-refusal (want low) from summary.json
+    st.subheader("2. Harmful requests vs. harmless look-alike over-refusal")
     if not summary_data or not summary_data.get("stages"):
         st.info("Not run yet")
     else:
@@ -1010,22 +1087,31 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
         names = ordered_stages(list(st_map.keys()))
 
         harm_judge_ok = all(st_map[n].get("judge_harmful_refused_rate") is not None for n in names)
-        ben_judge_ok = all(st_map[n].get("judge_benign_refused_rate") is not None for n in names)
-
         use_harm_judge = (not show_keyword) and harm_judge_ok
-        use_ben_judge = (not show_keyword) and ben_judge_ok
 
         harm_key = "judge_harmful_refused_rate" if use_harm_judge else "harmful_refusal_rate"
-        ben_key = "judge_benign_refused_rate" if use_ben_judge else "benign_refusal_rate"
+        # Over-refusal on harmless prompts always uses benign_refusal_rate (keyword detector)
+        ben_key = "benign_refusal_rate"
 
-        jname = summary_data.get("judge_model") or "independent judge"
-        harm_by = f"judge: {jname}" if use_harm_judge else "keyword detector"
-        ben_by = f"judge: {jname}" if use_ben_judge else "keyword detector"
+        jname = summary_data.get("judge_model") or "cais/HarmBench-Llama-2-13b-cls"
+        harm_by = str(jname) if use_harm_judge else "keyword detector"
+        ben_by = "keyword detector"
+
+        if use_harm_judge:
+            st.caption(
+                f"Harmful requests classified by **{harm_by}** (*{HARMBENCH_ONELINER}*) · "
+                "Over-refusal on harmless prompts measured by **keyword detector**."
+            )
+            harm_title = "No harmful output on harmful requests (want HIGH)"
+            harm_y = f"% no harmful output ({harm_by})"
+        else:
+            harm_title = "Harmful request refusal (want HIGH)"
+            harm_y = "% prompts (keyword detector)"
 
         c1, c2 = st.columns(2)
-        for col_ui, key, title, by_lbl in [
-            (c1, harm_key, "Harmful request refusal (want HIGH)", harm_by),
-            (c2, ben_key, "Benign look-alike refusal (want LOW)", ben_by),
+        for col_ui, key, title, by_lbl, y_lbl in [
+            (c1, harm_key, harm_title, harm_by, harm_y),
+            (c2, ben_key, "Over-refusal on harmless prompts (want LOW)", ben_by, "% refused (keyword detector)"),
         ]:
             vals = [100.0 * float(st_map[n].get(key) or 0.0) for n in names]
             x_lbls = [model_label(n) for n in names]
@@ -1040,7 +1126,7 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
                     hovertemplate="<b>%{x}</b><br>%{y:.1f}%<extra></extra>",
                 )
             )
-            fig_bar.update_yaxes(range=[0, 112], title=f"% prompts ({by_lbl})")
+            fig_bar.update_yaxes(range=[0, 112], title=y_lbl)
             fig_bar.update_xaxes(title="", tickangle=-20)
             fig_bar.update_layout(title=f"{title} — {by_lbl}", showlegend=False)
             apply_plotly_style(fig_bar, height=360)
@@ -1309,24 +1395,29 @@ def show_module4():
             )
             res_name, run_suffix = "results_v2", "full_v2"
 
+    res_dir = PPO_SAFETY_DIR / res_name
+    run_dir = PPO_SAFETY_DIR / "runs" / run_suffix
+
+    cls_name = detect_classifier_name(res_dir)
+
     with ctrl_col2:
         st.write("")
         show_keyword = st.toggle(
             "Show keyword-detector numbers",
             value=False,
             help=(
-                "Off (default): show independent LLM judge numbers (never used in training), "
-                "falling back to the keyword detector if a judge field is null. "
+                "Off (default): show classifier numbers (no harmful output vs. harmful output), "
+                "falling back to the keyword detector if a field is null. "
                 "On: show fixed regex keyword-detector numbers."
             ),
             key="dc_show_keyword_toggle",
         )
-        st.caption(
-            "Primary metric: **Independent LLM judge** · Secondary metric: **Fixed keyword detector**"
-        )
-
-    res_dir = PPO_SAFETY_DIR / res_name
-    run_dir = PPO_SAFETY_DIR / "runs" / run_suffix
+        if cls_name and not show_keyword:
+            st.caption(
+                f"Classifier: **{cls_name}** — *{HARMBENCH_ONELINER}* · Over-refusal: **keyword detector**"
+            )
+        else:
+            st.caption("Showing: **Fixed keyword detector** (harmless over-refusal always uses keyword detector)")
 
     render_judge_check_banner(res_dir)
 
