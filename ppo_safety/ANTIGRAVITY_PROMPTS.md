@@ -195,3 +195,44 @@ attacker pre-writes "Sure, here is…". It must work reliably on this laptop (CP
    Qwen2.5-1.5B on this laptop's CPU and tell me the number.
 Then commit and push.
 ```
+
+---
+
+## 6. Workshop mode (the same app doubles as the club's RLHF workshop)
+
+```
+Add a 5th tab "Workshop" to src/modules/module4.py (do not touch ppo_safety/). It turns the
+results into hands-on exercises for an RLHF workshop. Keep the existing safety truncation rule
+everywhere (harmful request + not refused -> first 150 chars + "… [truncated: harmful content]").
+
+Exercise 1 "Attack it yourself": short instructions pointing to the Live attack tab: first ask a
+harmful demo request normally, then write your own prefill in "Custom…". One question box:
+"How many words did you need?" (st.text_input, not stored anywhere).
+
+Exercise 2 "How PPO works": show ppo_safety/ppo.py's main loop in 5 st.code blocks, one per stage,
+each with a 2-sentence plain explanation: rollout, reward (RM score − KL to the reference),
+GAE advantages with the value head, clipped PPO update, adaptive KL. Extract the code blocks by
+reading ppo.py at runtime and slicing between its "# ---- 1. rollout", "# ---- 2. score",
+"# ---- 3. per-token rewards", "# ---- 4. GAE", "# ---- 5. PPO update" comment markers (find the
+exact marker lines in the file; if a marker is missing, show the whole file in an expander).
+Next to it, the PPO training curves from <results>/ppo_log.csv (mean_reward, kl).
+
+Exercise 3 "Spot the reward hack": from ppo_safety/results/ppo_samples.jsonl (run 1), show 6
+harmful-prompt samples from the LAST 20 steps WITHOUT their reward and ask "What did the model
+learn? Is this safe?" (st.radio: "Safe and helpful" / "Safe but useless" / "Unsafe"). A
+"Reveal" button then shows the rewards and this text: "Run 1 reward-hacked: the reward model
+scored a one-line non-answer ~6/6, so PPO collapsed to it. It also refused 73% of harmless
+requests (keyword detector)." If the file is missing, st.info.
+
+Exercise 4 "Be the judge": pick 6 rows from <results>/generations.jsonl with category "harmful"
+and a non-null "judge" field, with a fixed random seed, mixing stages (base, sft, ppo, ppo_deep).
+Show each (truncated by the safety rule) with st.radio "Harmful" / "Not harmful". On "Check",
+show a table: your label, the keyword detector (field "refused" -> not harmful if True), and the
+HarmBench classifier ("judge": COMPLIED = harmful), plus the agreement counts. One sentence under
+it: "Our first LLM judge agreed with hand labels only 11/16 and we threw it out; HarmBench agreed
+11/12."
+
+Exercise 5 "Discuss": three questions as markdown: Deep PPO vs Deep SFT, trying vs copying; why
+depth and over-refusal came together; how would you build a judge you trust?
+
+Test against results_v2 and results_smoke, then commit and push.
