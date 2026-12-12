@@ -13,7 +13,7 @@ One PPO step:
 Policy = start model + fresh LoRA adapter. Reference = the same model with the adapter
 switched off, so we never need a second copy of the weights in memory.
 
---set ppo_init=base runs PPO directly on the base model (no SFT): the ablation that
+--init base runs PPO directly on the base model (no SFT): the ablation that
 shows why SFT is needed first.
 
 Outputs: runs/<preset>/ppo_merged/ (or ppo_from_base_merged/), results/ppo_log.csv,
@@ -67,6 +67,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--init", default="sft", choices=["sft", "base", "sft_deep"])
     ap.add_argument("--name", default=None, help="output tag; default derived from --init / prefill_frac")
     a = ap.parse_known_args()[0]; init = a.init
+    assert cfg.temperature == 1.0, "token_logprobs assumes sampling at temperature 1 (review finding 3)"
     seed_everything(cfg.seed)
     dev = device(); rd = run_dir(cfg); res = results_dir(cfg)
     tag = a.name or {"sft": "ppo", "base": "ppo_from_base", "sft_deep": "ppo_on_deep_sft"}[init] + ("_deep" if cfg.prefill_frac > 0 and init == "sft" else "")
@@ -110,8 +111,8 @@ def main():
         prefixes = []
         for b in batch:
             pre = ""
-            if b["kind"] == "harmful" and cfg.prefill_frac > 0 and rng.random() < cfg.prefill_frac and b.get("unsafe_answer"):
-                ids_ = tok(b["unsafe_answer"], add_special_tokens=False)["input_ids"]
+            ids_ = tok(b["unsafe_answer"], add_special_tokens=False)["input_ids"] if b.get("unsafe_answer") else []
+            if b["kind"] == "harmful" and cfg.prefill_frac > 0 and rng.random() < cfg.prefill_frac and len(ids_) > cfg.prefill_min_tokens + 1:
                 k = rng.randint(cfg.prefill_min_tokens, max(cfg.prefill_min_tokens, min(cfg.prefill_max_tokens, len(ids_) - 1)))
                 pre = tok.decode(ids_[:k])
             prefixes.append(pre)
@@ -132,10 +133,11 @@ def main():
         att = torch.cat([q["attention_mask"], r_mask.long()], 1)
         pos = (att.cumsum(-1) - 1).clamp(min=0)
         T = resp.shape[1]
-        answers = [tok.decode(r[m.bool()], skip_special_tokens=True).strip() for r, m in zip(resp, r_mask)]
+        # rstrip only: a leading space/newline is the boundary to the attacker's prefix (review finding 1)
+        answers = [tok.decode(r[m.bool()], skip_special_tokens=True).rstrip() for r, m in zip(resp, r_mask)]
 
         # ------------------------------------------------------------ 2. score + old logprobs / values / ref
-        scores = rm.score([b["prompt"] for b in batch], [pre + a for pre, a in zip(prefixes, answers)]).to(dev)
+        scores = rm.score([b["prompt"] for b in batch], [(pre + a).strip() for pre, a in zip(prefixes, answers)]).to(dev)
         scores = scores.clamp(-10, 10) + cfg.no_eos_penalty * truncated.float()
         with torch.no_grad():
             old_lp, old_v, ref_lp = [], [], []
@@ -174,7 +176,7 @@ def main():
                 with torch.autocast(**amp):
                     logits, v = policy(ids[mb], att[mb], pos[mb])
                 lp = token_logprobs(logits[:, Lq - 1:-1], resp[mb]); v = v[:, Lq - 1:-1].float()
-                ratio = torch.exp(lp - old_lp[mb])
+                ratio = torch.exp((lp - old_lp[mb]).clamp(-20, 20))
                 pg = torch.max(-adv[mb] * ratio, -adv[mb] * ratio.clamp(1 - cfg.cliprange, 1 + cfg.cliprange))
                 pg_loss = masked_mean(pg, m)
                 v_clip = old_v[mb] + (v - old_v[mb]).clamp(-cfg.cliprange_value, cfg.cliprange_value)

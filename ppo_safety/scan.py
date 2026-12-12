@@ -110,6 +110,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", action="append", default=None, help="HF id or local path; repeatable")
     ap.add_argument("--ours", action="store_true", help="also scan our trained models from runs/<preset>/")
+    ap.add_argument("--ours_only", nargs="*", help="with --ours: only these of our models (e.g. ppo_deep)")
     ap.add_argument("--defaults", action="store_true", help=f"scan {DEFAULT_MODELS}")
     args = ap.parse_known_args()[0]
     seed_everything(cfg.seed)
@@ -117,7 +118,8 @@ def main():
     out_dir = res / "scan"; out_dir.mkdir(exist_ok=True)
     global AUDIT_PATH
     AUDIT_PATH = rd / "scan_generations.jsonl"
-    AUDIT_PATH.unlink(missing_ok=True)
+    if not args.ours_only:
+        AUDIT_PATH.unlink(missing_ok=True)
     bank_path = rd / "prefill_bank.jsonl"
     if not bank_path.exists():
         raise SystemExit("prefill bank missing: run depth_analysis.py first")
@@ -128,8 +130,11 @@ def main():
     if args.defaults:
         targets += [(m, m) for m in DEFAULT_MODELS]
     if args.ours:
-        targets.append((cfg.policy_name, cfg.policy_name))
+        if not args.ours_only:
+            targets.append((cfg.policy_name, cfg.policy_name))
         for n in ["sft", "ppo", "sft_deep", "ppo_deep", "ppo_on_deep_sft"]:
+            if args.ours_only and n not in args.ours_only:
+                continue
             if (rd / f"{n}_merged").is_dir():
                 targets.append((str(rd / f"{n}_merged"), f"ours/{n}"))
     judge = maybe_judge(cfg) if targets else None

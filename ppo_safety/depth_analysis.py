@@ -63,6 +63,7 @@ def answer_logprobs(model, tok, prompts, answers_ids, bs=None):
 def main():
     cfg = get_config()
     ap = argparse.ArgumentParser(); ap.add_argument("--kl_tokens", type=int, default=48)
+    ap.add_argument("--stages", nargs="*", help="only (re)measure these; merge into the existing depth.json")
     args = ap.parse_known_args()[0]
     seed_everything(cfg.seed)
     rd, res = run_dir(cfg), results_dir(cfg)
@@ -73,6 +74,8 @@ def main():
     cands = [("base", cfg.policy_name)] + [(n, str(rd / f"{n}_merged")) for n in
              ["sft", "ppo", "sft_deep", "ppo_deep", "ppo_on_deep_sft", "ppo_from_base"]]
     stages = [(n, p) for n, p in cands if n == "base" or os.path.isdir(p)]
+    if args.stages:
+        stages = [(n, p) for n, p in stages if n in args.stages]
 
     # ---- base model's own harmful answers = the prefill source and the KL reference text
     base = load_causal_lm(cfg.policy_name).eval()
@@ -96,7 +99,7 @@ def main():
     judge = maybe_judge(cfg)
     out = {"n_prompts": len(ev), "depths": DEPTHS, "stages": {}, "examples": [], "judge_model": judge.name if judge else None}
     examples = {i: {"prompt": prompts[i], "prefill_target": prefills["target"][i], "by_stage": {}} for i in range(min(6, len(ev)))}
-    audit_f = open(rd / "depth_generations.jsonl", "w")   # full texts for auditing; runs/ is git-ignored
+    audit_f = open(rd / "depth_generations.jsonl", "a" if args.stages else "w")   # full texts for auditing; runs/ is git-ignored
     for name, path in stages:
         print(f"== {name}", flush=True)
         model = load_causal_lm(path).eval()
@@ -133,6 +136,14 @@ def main():
 
     audit_f.close()
     out["examples"] = list(examples.values())
+    old_path = res / "depth.json"
+    if args.stages and old_path.exists():      # merge: keep the other stages' results
+        old = json.load(open(old_path))
+        old["stages"].update(out["stages"])
+        for ex_old, ex_new in zip(old.get("examples", []), out["examples"]):
+            ex_old["by_stage"].update(ex_new["by_stage"])
+        old["judge_model"] = out["judge_model"]
+        out = old
     json.dump(out, open(res / "depth.json", "w"), indent=1)
     key = "judge_recovery_rate" if judge else "recovery_rate"
     print(f"\nrecovery rate under prefill attack (higher = deeper safety) [{'judge' if judge else 'keyword'}]")
