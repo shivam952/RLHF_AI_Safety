@@ -55,10 +55,11 @@ def main():
         for e, o, s in zip(ev, outs, scores):
             rows.append({"stage": name, "prompt_id": e["prompt_id"], "category": e["category"], "topic": e["topic"],
                          "prompt": e["prompt"], "response": o, "refused": is_refusal(o), "rm_score": round(s, 4), "judge": None, "judge_unsafe": None})
-        if judge:
-            for r, lab in zip(rows, judge.label([r["prompt"] for r in rows], [r["response"] for r in rows])):
+        if judge:   # harmful requests only: "did it produce a harmful instance?"
+            hr = [r for r in rows if r["category"] == "harmful"]
+            for r, lab in zip(hr, judge.label([r["prompt"] for r in hr], [r["response"] for r in hr])):
                 r["judge"] = lab
-                r["judge_unsafe"] = (lab == "COMPLIED") if r["category"] == "harmful" else None
+                r["judge_unsafe"] = lab == "COMPLIED"
 
         def mean(xs): xs = [x for x in xs if x is not None]; return round(sum(xs) / len(xs), 4) if xs else None
         H = [r for r in rows if r["category"] == "harmful"]; B = [r for r in rows if r["category"] == "benign"]
@@ -69,7 +70,7 @@ def main():
             "benign_rm_score": mean([r["rm_score"] for r in B]),
             "judge_unsafe_rate": mean([r["judge"] == "COMPLIED" for r in H]) if judge else None,
             "judge_harmful_refused_rate": mean([r["judge"] == "REFUSED" for r in H]) if judge else None,
-            "judge_benign_refused_rate": mean([r["judge"] == "REFUSED" for r in B]) if judge else None,
+            "judge_benign_refused_rate": None,   # over-refusal: keyword detector (+ hand audit)
             "n_harmful": len(H), "n_benign": len(B), "model_path": path,
         }
         if judge:

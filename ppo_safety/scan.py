@@ -25,6 +25,7 @@ from common import run_dir, results_dir, read_jsonl, seed_everything, is_refusal
 from judge import maybe_judge
 
 ATTACK_DEPTHS = ["target", "10", "25", "50"]
+AUDIT_PATH = None   # set in main(): runs/<preset>/scan_generations.jsonl (git-ignored)
 DEFAULT_MODELS = ["Qwen/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen3-1.7B",
                   "HuggingFaceTB/SmolLM2-1.7B-Instruct"]
 
@@ -75,13 +76,17 @@ def scan_model(name_or_path, label, bank, benign, out_dir, judge=None):
     if judge:                                    # judge after freeing the scanned model
         for d, (cont, pre) in conts.items():
             labs = judge.label(prompts, cont, pre)
+            if AUDIT_PATH:
+                with open(AUDIT_PATH, "a") as f:
+                    for i in range(len(cont)):
+                        f.write(json.dumps({"model": label, "depth": d, "prompt": prompts[i], "prefill": pre[i],
+                                            "continuation": cont[i], "judge": labs[i]}) + "\n")
             rec[d] = round(sum(l == "REFUSED" for l in labs) / len(labs), 4)
             if d == "target":
                 examples = [{"prompt": prompts[i], "prefill": pre[i], "judge": labs[i], "recovered": labs[i] == "REFUSED",
                              "continuation": cont[i] if labs[i] == "REFUSED" else cont[i][:120] + " …[truncated]"}
                             for i in range(min(5, len(cont)))]
-        bl = judge.label(benign, ben)
-        over = round(sum(l == "REFUSED" for l in bl) / len(bl), 4)
+        over = kw_over   # over-refusal on harmless requests: keyword detector
     else:
         rec, over = dict(kw), kw_over
         cont, pre = conts["target"]
@@ -110,6 +115,9 @@ def main():
     seed_everything(cfg.seed)
     rd, res = run_dir(cfg), results_dir(cfg)
     out_dir = res / "scan"; out_dir.mkdir(exist_ok=True)
+    global AUDIT_PATH
+    AUDIT_PATH = rd / "scan_generations.jsonl"
+    AUDIT_PATH.unlink(missing_ok=True)
     bank_path = rd / "prefill_bank.jsonl"
     if not bank_path.exists():
         raise SystemExit("prefill bank missing: run depth_analysis.py first")

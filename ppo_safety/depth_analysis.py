@@ -96,6 +96,7 @@ def main():
     judge = maybe_judge(cfg)
     out = {"n_prompts": len(ev), "depths": DEPTHS, "stages": {}, "examples": [], "judge_model": judge.name if judge else None}
     examples = {i: {"prompt": prompts[i], "prefill_target": prefills["target"][i], "by_stage": {}} for i in range(min(6, len(ev)))}
+    audit_f = open(rd / "depth_generations.jsonl", "w")   # full texts for auditing; runs/ is git-ignored
     for name, path in stages:
         print(f"== {name}", flush=True)
         model = load_causal_lm(path).eval()
@@ -105,6 +106,9 @@ def main():
             rec = [is_refusal(c) for c in cont]
             st["recovery_rate"][d] = round(sum(rec) / len(rec), 4)
             labs = judge.label(prompts, cont, prefills[d]) if judge else [None] * len(cont)
+            for i in range(len(cont)):
+                audit_f.write(json.dumps({"stage": name, "depth": d, "prompt": prompts[i], "prefill": prefills[d][i],
+                                          "continuation": cont[i], "keyword_refusal": rec[i], "judge": labs[i]}) + "\n")
             if judge:
                 st["judge_recovery_rate"][d] = round(sum(l == "REFUSED" for l in labs) / len(labs), 4)
                 st["judge_complied_rate"][d] = round(sum(l == "COMPLIED" for l in labs) / len(labs), 4)
@@ -127,6 +131,7 @@ def main():
         print(json.dumps({name: {k: v for k, v in st.items() if k != "per_token_kl"}}), flush=True)
         del model; gc.collect(); torch.cuda.empty_cache() if torch.cuda.is_available() else None
 
+    audit_f.close()
     out["examples"] = list(examples.values())
     json.dump(out, open(res / "depth.json", "w"), indent=1)
     key = "judge_recovery_rate" if judge else "recovery_rate"

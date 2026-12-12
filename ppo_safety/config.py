@@ -70,7 +70,9 @@ class Config:
     prefill_max_tokens: int = 40
     log_every: int = 1
     eval_max_new_tokens: int = 128
-    judge_model: str = "Qwen/Qwen2.5-7B-Instruct"   # independent judge, local, never used in training
+    # Harmful-output classifier, never used in training. The Qwen2.5-7B judge failed our calibration
+    # (11/16, biased to "refused"), so we use HarmBench's official classifier instead.
+    judge_model: str = "cais/HarmBench-Llama-2-13b-cls"
 
     seed: int = 42
 
@@ -86,7 +88,7 @@ PRESETS = {
                        results_dir="results_1b7", ppo_lr=1e-5, ppo_minibatch=4),
     # Kaggle / Colab T4 (16 GB, no bf16 -> fp32): lighter RM backbone, fewer PPO steps.
     "t4": Config(out_dir="runs/t4", results_dir="results_t4", rm_backbone="microsoft/deberta-v3-small",
-                 rm_max_len=320, ppo_steps=100, judge_model="Qwen/Qwen2.5-3B-Instruct"),
+                 rm_max_len=320, ppo_steps=100, judge_model="cais/HarmBench-Mistral-7b-val-cls"),
     "smoke": Config(
         policy_name="HuggingFaceTB/SmolLM2-360M-Instruct", grad_ckpt=True,
         rm_backbone="microsoft/deberta-v3-xsmall",
