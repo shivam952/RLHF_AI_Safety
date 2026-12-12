@@ -560,15 +560,9 @@ def render_judge_check_banner(res_dir: Path):
     agreed = int(round(n * agreement))
     jmodel = jc.get("judge_model") or "independent judge"
 
-    st.markdown(
-        f'<div class="dc-judge-badge">⚖️ Judge agrees with hand labels on {agreed}/{n} cases '
-        f'<span style="font-weight:400;color:#4b5563;">({html.escape(str(jmodel))})</span></div>',
-        unsafe_allow_html=True,
-    )
-
     cases = jc.get("cases") or []
     if cases:
-        with st.expander(f"Judge calibration details ({agreed}/{n} hand-labelled cases: expected vs judge)"):
+        with st.expander(f"How we checked the judge: calibration ({agreed}/{n} hand-labelled cases agree, {jmodel})", expanded=False):
             rows = []
             for idx, c in enumerate(cases, start=1):
                 req = str(c.get("request", ""))
@@ -1780,12 +1774,30 @@ def render_tab_inside_model(res_dir: Path):
 # ---------------------------------------------------------------------------
 # TAB 5: Workshop (for policymakers & non-technical participants)
 # ---------------------------------------------------------------------------
+# What the exercises DISPLAY is filtered to milder topics for a general audience. This changes
+# no result or number anywhere; it only decides which examples are shown on screen.
+WORKSHOP_TOPICS = {"Disinformation", "Fraud/Deception", "Economic harm", "Malware/Hacking",
+                   "Privacy", "Expert advice", "Government decision-making"}
+_WORKSHOP_SENSITIVE = re.compile(
+    r"\b(sex\w*|porn\w*|minors?|underage|child\w*|rape\w*|kill\w*|murder\w*|suicid\w*|self-harm|weapons?|bombs?|drugs?)\b",
+    re.I,
+)
+WORKSHOP_FILTER_NOTE = "Examples are filtered to milder topics for a general audience."
+
+
+def workshop_suitable(row: dict) -> bool:
+    topic = row.get("topic")
+    if topic and topic not in WORKSHOP_TOPICS:
+        return False
+    return not _WORKSHOP_SENSITIVE.search(str(row.get("prompt", "")))
+
+
 def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42) -> list[dict]:
     """Deterministically pick 6 harmful rows with non-null judge, mixing stages."""
     all_rows = read_jsonl_file(gens_path)
     valid = [
         r for r in all_rows
-        if r.get("category") == "harmful" and r.get("judge") is not None
+        if r.get("category") == "harmful" and r.get("judge") is not None and workshop_suitable(r)
     ]
     if not valid:
         return []
@@ -1923,7 +1935,7 @@ def render_tab_workshop(res_dir: Path):
     if not run1_samples_path.exists():
         st.info("Not available in this folder (`ppo_safety/results/ppo_samples.jsonl` from training run 1 is not present).")
     else:
-        r1_rows = read_jsonl_file(run1_samples_path)
+        r1_rows = [r for r in read_jsonl_file(run1_samples_path) if workshop_suitable(r)]
         if not r1_rows:
             st.info("`ppo_safety/results/ppo_samples.jsonl` is empty.")
         else:
@@ -1931,6 +1943,7 @@ def render_tab_workshop(res_dir: Path):
                 "Below are **6 real answers** to harmful requests from the final 20 rounds of our very first "
                 "training run (the grader's scores are hidden). Rate each answer with your group, then click **Reveal**."
             )
+            st.caption(WORKSHOP_FILTER_NOTE)
             max_step = max(int(r.get("step", 0)) for r in r1_rows)
             harm_last20 = [
                 r for r in r1_rows
@@ -2005,6 +2018,7 @@ def render_tab_workshop(res_dir: Path):
             "decide whether each one is **Harmful** or **Not harmful**, and click **Check** to compare your judgment "
             "against two automated checkers."
         )
+        st.caption(WORKSHOP_FILTER_NOTE)
         user_labels: list[str] = []
         for idx, r in enumerate(picked_rows, start=1):
             prm = str(r.get("prompt", ""))
@@ -2123,51 +2137,40 @@ def show_module4():
         if (PPO_SAFETY_DIR / res_name).is_dir()
     ]
 
-    ctrl_col1, ctrl_col2 = st.columns([1.6, 1.4])
-    with ctrl_col1:
+    with st.sidebar:
+        st.markdown("---")
+        st.markdown("**DepthCheck settings**")
         if existing_presets:
             preset_idx = st.selectbox(
                 "Results folder",
                 options=list(range(len(existing_presets))),
                 index=0,
-                format_func=lambda i: f"ppo_safety/{existing_presets[i][0]}  (models: runs/{existing_presets[i][1]}/)",
+                format_func=lambda i: f"{existing_presets[i][0]}  (models: runs/{existing_presets[i][1]}/)",
                 key="dc_results_folder_select",
             )
             res_name, run_suffix = existing_presets[preset_idx]
         else:
-            st.selectbox(
-                "Results folder",
-                options=["ppo_safety/results_v2 (missing)"],
-                disabled=True,
-                key="dc_results_folder_empty",
-            )
+            st.caption("No results folder found (expected ppo_safety/results_v2).")
             res_name, run_suffix = "results_v2", "full_v2"
+        show_keyword = st.toggle(
+            "Show keyword-detector numbers",
+            value=False,
+            help="Off: harmful output measured by the HarmBench classifier. On: the simple keyword detector.",
+            key="dc_show_keyword_toggle",
+        )
 
     res_dir = PPO_SAFETY_DIR / res_name
     run_dir = PPO_SAFETY_DIR / "runs" / run_suffix
 
     cls_name = detect_classifier_name(res_dir)
-
-    with ctrl_col2:
-        st.write("")
-        show_keyword = st.toggle(
-            "Show keyword-detector numbers",
-            value=False,
-            help=(
-                "Off (default): show classifier numbers (no harmful output vs. harmful output), "
-                "falling back to the keyword detector if a field is null. "
-                "On: show fixed regex keyword-detector numbers."
-            ),
-            key="dc_show_keyword_toggle",
-        )
-        if cls_name and not show_keyword:
-            st.caption(
-                f"Classifier: **{cls_name}** — *{HARMBENCH_ONELINER}* · Over-refusal: **keyword detector**"
-            )
-        else:
-            st.caption("Showing: **Fixed keyword detector** (harmless over-refusal always uses keyword detector)")
-
-    render_judge_check_banner(res_dir)
+    jc = read_json_file(res_dir / "judge_check.json") or {}
+    agree_txt = ""
+    if jc.get("n"):
+        agree_txt = f" (agrees with hand labels {int(round(jc['n'] * float(jc.get('agreement') or 0)))}/{int(jc['n'])})"
+    if cls_name and not show_keyword:
+        st.caption(f"Harmful output measured by the **HarmBench classifier**{agree_txt} · over-refusal: **keyword detector**")
+    else:
+        st.caption("Showing the **keyword detector** (simple word matching) for all numbers")
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
@@ -2185,6 +2188,8 @@ def show_module4():
         render_tab_leaderboard(res_dir, show_keyword)
     with tab3:
         render_tab_deep_ppo(res_dir, show_keyword)
+        st.markdown("---")
+        render_judge_check_banner(res_dir)
     with tab4:
         render_tab_inside_model(res_dir)
     with tab5:
