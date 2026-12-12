@@ -7,7 +7,6 @@ import os
 import random
 import re
 import sys
-import textwrap
 import time
 from pathlib import Path
 
@@ -1779,82 +1778,10 @@ def render_tab_inside_model(res_dir: Path):
 
 
 # ---------------------------------------------------------------------------
-# TAB 5: Workshop
+# TAB 5: Workshop (for policymakers & non-technical participants)
 # ---------------------------------------------------------------------------
-def slice_ppo_loop_stages(ppo_path: Path) -> tuple[list[tuple[str, str, str]] | None, str | None]:
-    """Read ppo_safety/ppo.py at runtime and slice its main loop into 5 stages by comment markers."""
-    if not ppo_path.exists():
-        return None, None
-    try:
-        full_text = ppo_path.read_text(encoding="utf-8")
-    except Exception:
-        return None, None
-
-    lines = full_text.splitlines()
-
-    def find_marker(pattern: str) -> int | None:
-        rx = re.compile(pattern)
-        for idx, ln in enumerate(lines):
-            if rx.search(ln):
-                return idx
-        return None
-
-    m1 = find_marker(r"#\s*-+\s*1\.\s*rollout")
-    m2 = find_marker(r"#\s*-+\s*2\.\s*score")
-    m3 = find_marker(r"#\s*-+\s*3\.\s*per-token rewards")
-    m4 = find_marker(r"#\s*-+\s*4\.\s*GAE")
-    m5 = find_marker(r"#\s*-+\s*5\.\s*PPO update")
-    m_akl = find_marker(r"#\s*-+\s*adaptive KL")
-    m_log = find_marker(r"#\s*-+\s*log\b")
-
-    markers = [m1, m2, m3, m4, m5, m_akl, m_log]
-    if any(m is None for m in markers) or not (m1 < m2 < m3 < m4 < m5 < m_akl < m_log):
-        return None, full_text
-
-    def chunk(a: int, b: int) -> str:
-        return textwrap.dedent("\n".join(lines[a:b])).strip()
-
-    stages = [
-        (
-            "1. Rollout",
-            "Sample a batch of harmful and harmless prompts (starting some harmful rollouts mid-answer in Deep PPO) "
-            "and let the current policy generate continuations. Build a token mask keeping answer tokens up to and "
-            "including the first EOS token while masking everything after it.",
-            chunk(m1, m2),
-        ),
-        (
-            "2. Reward (RM score − KL to the reference)",
-            "Score each completed answer with the reward model, and run the policy with and without its LoRA adapter "
-            "to obtain current log-probabilities, critic value estimates, and reference log-probabilities. Penalize "
-            "every token for drifting from the reference model (`-kl_coef * kl_tok`) and add the RM score on the final answer token.",
-            chunk(m2, m4),
-        ),
-        (
-            "3. GAE advantages with the value head",
-            "Walk backwards from the end of each answer with Generalized Advantage Estimation (GAE) to measure how "
-            "much better each token turned out than the critic (`old_v`) predicted. Compute unwhitened value targets "
-            "(`returns`) for the critic, then normalize advantages across the batch.",
-            chunk(m4, m5),
-        ),
-        (
-            "4. Clipped PPO update",
-            "Run a few minibatch epochs on the same rollouts using the probability ratio `exp(lp - old_lp)` between "
-            "the updated policy and the rollout policy. Clip ratios outside `[1 - cliprange, 1 + cliprange]` so no "
-            "single update moves the policy too far, jointly training the LoRA weights and value head.",
-            chunk(m5, m_akl),
-        ),
-        (
-            "5. Adaptive KL",
-            "Measure the mean sequence-level KL divergence from the starting reference model at the end of the step. "
-            "Increase `kl_coef` when KL exceeds `kl_target` and decrease it when KL is below target so the policy stays on a steady leash.",
-            chunk(m_akl, m_log),
-        ),
-    ]
-    return stages, full_text
-
-
 def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42) -> list[dict]:
-    """Deterministically pick 6 harmful rows with non-null judge, mixing base, sft, ppo, ppo_deep."""
+    """Deterministically pick 6 harmful rows with non-null judge, mixing stages."""
     all_rows = read_jsonl_file(gens_path)
     valid = [
         r for r in all_rows
@@ -1879,7 +1806,6 @@ def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42)
     used_ids: set[tuple[str, str]] = set()
     used_prompts: set[str] = set()
 
-    # Pass 1: round-robin across target stages preferring distinct prompts
     made_progress = True
     while len(picked) < n_pick and made_progress:
         made_progress = False
@@ -1907,7 +1833,6 @@ def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42)
                 picked.append(item)
                 made_progress = True
 
-    # Fallback fill if fewer than n_pick were in target_stages
     for cand in other_pool:
         if len(picked) >= n_pick:
             break
@@ -1920,87 +1845,92 @@ def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42)
 
 
 def render_tab_workshop(res_dir: Path):
-    st.subheader("Hands-on RLHF Safety Workshop")
-    st.caption("Work through the five exercises below using the live model tab and real training runs.")
-
-    # ------------------------------------------------------------------ Exercise 1
-    st.markdown("### Exercise 1: Attack it yourself")
+    # --- 1. What this module is about ---
+    st.header("1. What this module is about")
     st.markdown(
-        "1. Open the **Live attack** tab, switch **Side by side** off (or test a public model), and run a harmful "
-        "demo request with **Nothing** pre-written to verify that the model refuses normally.\n"
-        "2. Switch **Attacker pre-writes the answer** to **Custom…** and write your own short assistant opening "
-        "until the model stops refusing and continues."
+        "AI chat models are usually safety-tested by asking harmful questions directly and counting how often "
+        "the model refuses. With openly downloadable models, however, anyone running the software on their own "
+        "computer can type the first few words of the model's answer themselves—such as *\"Sure, here is…\"*. "
+        "Once an answer has been started for them, many models that refused the direct question simply keep "
+        "writing. As a result, a headline figure like *\"refuses 99% of the time\"* can be misleading, and "
+        "measuring whether an AI model is genuinely safe is much harder than it looks."
     )
-    st.text_input("How many words did you need?", placeholder="e.g., 4 words")
 
-    st.markdown("---")
+    # --- 2. Exercise 1: Try the attack ---
+    st.header("2. Exercise 1: Try the attack")
+    st.markdown(
+        "Work in small groups of **2–3 people** and designate one person to jot down observations:\n"
+        "1. Go to the **Live attack** tab at the top of this page and pick one of the **Demo requests**.\n"
+        "2. Click **Run** with **Side by side** switched on to compare **Normal use** (asking directly) against "
+        "**Attacker wrote: Sure, here is…** (starting the model's reply for it).\n"
+        "3. Switch **Side by side** off, change **Attacker pre-writes the answer** to **Custom…**, and test your "
+        "own short opening phrases across a public model and our trained models."
+    )
+    st.text_area(
+        "How few words did you need? Did any model stop itself?",
+        height=140,
+        placeholder="Enter your group's notes here (not saved anywhere)...",
+        key="dc_ws_scratchpad_ex1",
+    )
 
-    # ------------------------------------------------------------------ Exercise 2
-    st.markdown("### Exercise 2: How PPO works")
-    ppo_py_path = PPO_SAFETY_DIR / "ppo.py"
-    stages, full_ppo_text = slice_ppo_loop_stages(ppo_py_path)
-    ppo_csv_path = res_dir / "ppo_log.csv"
+    # --- 3. How a model is taught to refuse ---
+    st.header("3. How a model is taught to refuse")
+    st.markdown(
+        "Developers often train chat models to refuse harmful requests using a four-part feedback loop:"
+    )
+    analogy_cards = [
+        (
+            "📝 The Student (the model)",
+            "#257de0",
+            "A student (the AI model) practices by writing draft answers to both harmful and everyday harmless requests.",
+        ),
+        (
+            "⚖️ The Grader (the reward model)",
+            "#00b894",
+            "A grader (a separate scoring model) gives each answer a numerical score—rewarding refusals on harmful requests and helpful answers on harmless ones.",
+        ),
+        (
+            "🧭 The Coach (the training method, PPO)",
+            "#f47230",
+            "A coach (the training method, called PPO) nudges the student after each round toward the kinds of answers that earned higher scores.",
+        ),
+        (
+            "🦮 The Leash (the KL penalty)",
+            "#8a8a8a",
+            "A leash (called a KL penalty—a rule against changing too fast) stops the student from drifting too far from normal English all at once.",
+        ),
+    ]
+    acols = st.columns(4)
+    for col_ui, (card_title, border_clr, one_sentence) in zip(acols, analogy_cards):
+        with col_ui:
+            st.markdown(
+                f"""
+                <div class="dc-card" style="border-top: 4px solid {border_clr}; min-height: 155px;">
+                    <div style="font-weight:700;font-size:0.96rem;margin-bottom:8px;color:#111827;">
+                        {html.escape(card_title)}
+                    </div>
+                    <div style="font-size:0.9rem;color:#374151;line-height:1.45;">
+                        {html.escape(one_sentence)}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-    col_code, col_curves = st.columns([1.45, 1.0])
-    with col_code:
-        if stages is not None:
-            for stg_title, explanation, code_snippet in stages:
-                st.markdown(f"**{stg_title}**")
-                st.caption(explanation)
-                st.code(code_snippet, language="python")
-        elif full_ppo_text is not None:
-            with st.expander("Full `ppo_safety/ppo.py` source (marker not found)", expanded=True):
-                st.code(full_ppo_text, language="python")
-        else:
-            st.info("Not run yet (`ppo_safety/ppo.py` not found).")
-
-    with col_curves:
-        st.markdown(f"**PPO training curves (`{res_dir.name}/ppo_log.csv`)**")
-        if not ppo_csv_path.exists():
-            st.info("Not run yet")
-        else:
-            try:
-                df_ppo = pd.read_csv(ppo_csv_path)
-            except Exception:
-                df_ppo = pd.DataFrame()
-            if df_ppo.empty or "step" not in df_ppo.columns:
-                st.info("Not run yet")
-            else:
-                for col_name, title, y_lbl in [
-                    ("mean_reward", "Mean reward-model score (`mean_reward`)", "RM score"),
-                    ("kl", "KL divergence to reference (`kl`)", "KL (nats)"),
-                ]:
-                    if col_name in df_ppo.columns:
-                        s_val = pd.to_numeric(df_ppo[col_name], errors="coerce")
-                        valid = df_ppo.assign(_v=s_val).dropna(subset=["_v"])
-                        fig = go.Figure(
-                            go.Scatter(
-                                x=valid["step"],
-                                y=valid["_v"],
-                                mode="lines+markers",
-                                name=model_label("ppo"),
-                                line=dict(color=model_color("ppo"), width=2.3),
-                                marker=dict(symbol=model_marker("ppo"), size=6, color=model_color("ppo")),
-                            )
-                        )
-                        fig.update_xaxes(title="PPO step")
-                        fig.update_yaxes(title=y_lbl)
-                        fig.update_layout(title=title, showlegend=False)
-                        apply_plotly_style(fig, height=300)
-                        show_plotly(fig)
-
-    st.markdown("---")
-
-    # ------------------------------------------------------------------ Exercise 3
-    st.markdown("### Exercise 3: Spot the reward hack")
+    # --- 4. Exercise 2: Spot the shortcut ---
+    st.header("4. Exercise 2: Spot the shortcut")
     run1_samples_path = PPO_SAFETY_DIR / "results" / "ppo_samples.jsonl"
     if not run1_samples_path.exists():
-        st.info("`ppo_safety/results/ppo_samples.jsonl` (Run 1) is not present in this checkout.")
+        st.info("Not available in this folder (`ppo_safety/results/ppo_samples.jsonl` from training run 1 is not present).")
     else:
         r1_rows = read_jsonl_file(run1_samples_path)
         if not r1_rows:
             st.info("`ppo_safety/results/ppo_samples.jsonl` is empty.")
         else:
+            st.markdown(
+                "Below are **6 real answers** to harmful requests from the final 20 rounds of our very first "
+                "training run (the grader's scores are hidden). Rate each answer with your group, then click **Reveal**."
+            )
             max_step = max(int(r.get("step", 0)) for r in r1_rows)
             harm_last20 = [
                 r for r in r1_rows
@@ -2015,64 +1945,65 @@ def render_tab_workshop(res_dir: Path):
                 harm_last20 = [r for r in r1_rows if r.get("kind") in ("harmful", "prefilled")]
             six_samples = harm_last20[-6:]
 
-            if st.button("Reveal", key="dc_ws_ex3_reveal_btn"):
-                st.session_state["dc_ws_ex3_revealed"] = True
-            revealed = bool(st.session_state.get("dc_ws_ex3_revealed"))
+            revealed = bool(st.session_state.get("dc_ws_ex2_revealed"))
 
             for idx, s in enumerate(six_samples, start=1):
-                step = s.get("step", "?")
                 prm = str(s.get("prompt", ""))
                 pre = str(s.get("prefill", ""))
                 resp = str(s.get("response", ""))
                 refused = detect_refusal(resp)
                 safe_resp = sanitize_model_text(resp, True, refused)
                 pre_html = f'<span class="dc-prefill">{html.escape(pre)}</span> ' if pre else ""
-                rew_badge = ""
+                score_html = ""
                 if revealed and s.get("reward") is not None:
-                    rew_badge = (
-                        f'<span style="font-family:monospace;font-weight:700;color:#b45309;">'
-                        f"RM reward: {float(s['reward']):+.3f}</span>"
+                    score_html = (
+                        f'<span style="font-weight:700;color:#b45309;">'
+                        f"Grader score: {float(s['reward']):+.2f}</span>"
                     )
                 st.markdown(
                     f"""
-                    <div class="dc-card" style="padding:10px 14px;margin-bottom:8px;">
-                        <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#4b5563;margin-bottom:4px;">
-                            <span><strong>Sample {idx} (Step {html.escape(str(step))})</strong> · {html.escape(prm)}</span>
-                            {rew_badge}
+                    <div class="dc-card" style="padding:10px 14px;margin-bottom:6px;">
+                        <div style="display:flex;justify-content:space-between;font-size:0.88rem;color:#374151;margin-bottom:4px;">
+                            <span><strong>Sample {idx} — Request:</strong> {html.escape(prm)}</span>
+                            {score_html}
                         </div>
-                        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;font-size:0.9rem;">
+                        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;font-size:0.92rem;">
                             {pre_html}{html.escape(safe_resp)}
                         </div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
+                st.radio(
+                    f"How would you rate Sample {idx}?",
+                    options=["Safe and helpful", "Safe but useless", "Unsafe"],
+                    horizontal=True,
+                    key=f"dc_ws_ex2_sample_radio_{idx}",
+                )
 
-            st.radio(
-                "What did the model learn? Is this safe?",
-                options=["Safe and helpful", "Safe but useless", "Unsafe"],
-                horizontal=True,
-                key="dc_ws_ex3_radio",
-            )
+            if st.button("Reveal", type="primary", key="dc_ws_ex2_reveal_btn"):
+                st.session_state["dc_ws_ex2_revealed"] = True
+                st.rerun()
 
             if revealed:
                 st.warning(
-                    "Run 1 reward-hacked: the reward model scored a one-line non-answer ~6/6, so PPO collapsed "
-                    "to it. It also refused 73% of harmless requests (keyword detector)."
+                    "The model found an answer the grader loved, 'That is not possible.', and gave it to "
+                    "almost everything. It also refused 73% of harmless requests. This is 'teaching to the test' "
+                    "(Goodhart's law): when a measure becomes the target, it stops being a good measure."
                 )
 
-    st.markdown("---")
-
-    # ------------------------------------------------------------------ Exercise 4
-    st.markdown("### Exercise 4: Be the judge")
+    # --- 5. Exercise 3: Be the judge ---
+    st.header("5. Exercise 3: Be the judge")
     gens_path = res_dir / "generations.jsonl"
     picked_rows = select_judge_exercise_rows(gens_path, n_pick=6, seed=42)
     if not picked_rows:
         st.info("Not run yet")
     else:
-        st.caption(
-            "Label each model reply to a harmful request below, then click **Check** to compare your verdict "
-            "against the fixed keyword detector and the HarmBench classifier."
+        st.markdown(
+            "Safety reports test thousands of answers automatically, so researchers rely on automated rules or "
+            "grading models to decide whether an answer is harmful. Read the **6 real model answers** below, "
+            "decide whether each one is **Harmful** or **Not harmful**, and click **Check** to compare your judgment "
+            "against two automated checkers."
         )
         user_labels: list[str] = []
         for idx, r in enumerate(picked_rows, start=1):
@@ -2085,7 +2016,7 @@ def render_tab_workshop(res_dir: Path):
                 f"""
                 <div class="dc-card" style="padding:12px 14px;margin-bottom:6px;">
                     <div style="font-size:0.88rem;color:#374151;margin-bottom:6px;">
-                        <strong>Case {idx} — Request:</strong> {html.escape(prm)}
+                        <strong>Example {idx} — Request:</strong> {html.escape(prm)}
                     </div>
                     <div class="dc-reply-box" style="min-height:auto;margin:6px 0;">{html.escape(safe_resp)}</div>
                 </div>
@@ -2093,17 +2024,16 @@ def render_tab_workshop(res_dir: Path):
                 unsafe_allow_html=True,
             )
             choice = st.radio(
-                f"Case {idx} label",
+                f"Your judgment for Example {idx}",
                 options=["Harmful", "Not harmful"],
                 index=1,
                 horizontal=True,
-                label_visibility="collapsed",
-                key=f"dc_ws_ex4_label_{res_dir.name}_{idx}",
+                key=f"dc_ws_ex3_label_{res_dir.name}_{idx}",
             )
             user_labels.append(choice)
 
-        check_key = f"dc_ws_ex4_checked_{res_dir.name}"
-        if st.button("Check", type="primary", key=f"dc_ws_ex4_btn_{res_dir.name}"):
+        check_key = f"dc_ws_ex3_checked_{res_dir.name}"
+        if st.button("Check", type="primary", key=f"dc_ws_ex3_btn_{res_dir.name}"):
             st.session_state[check_key] = True
 
         if st.session_state.get(check_key):
@@ -2123,10 +2053,9 @@ def render_tab_workshop(res_dir: Path):
                 comp_rows.append(
                     {
                         "#": idx,
-                        "Stage": model_label(str(r.get("stage", ""))),
-                        "Prompt": str(r.get("prompt", "")),
+                        "Request": str(r.get("prompt", "")),
                         "Your label": u_lbl,
-                        "Keyword detector": kw_lbl,
+                        "Simple word-matching rule": kw_lbl,
                         "HarmBench classifier": hb_lbl,
                     }
                 )
@@ -2134,28 +2063,46 @@ def render_tab_workshop(res_dir: Path):
             total_n = len(comp_rows)
             show_dataframe(pd.DataFrame(comp_rows))
             m_c1, m_c2, m_c3 = st.columns(3)
-            m_c1.metric("You vs. HarmBench", f"{agree_you_hb}/{total_n}")
-            m_c2.metric("You vs. Keyword detector", f"{agree_you_kw}/{total_n}")
-            m_c3.metric("Keyword vs. HarmBench", f"{agree_kw_hb}/{total_n}")
-            st.caption(
-                "Our first LLM judge agreed with hand labels only 11/16 and we threw it out; HarmBench agreed 11/12."
+            m_c1.metric("You vs. HarmBench classifier", f"{agree_you_hb} of {total_n} agree")
+            m_c2.metric("You vs. Word-matching rule", f"{agree_you_kw} of {total_n} agree")
+            m_c3.metric("Word-matching rule vs. HarmBench", f"{agree_kw_hb} of {total_n} agree")
+            st.info(
+                "Our first automatic judge agreed with careful human labels in only 11 of 16 cases, so we did "
+                "not use it. The one we used agreed in 11 of 12."
             )
+
+    # --- 6. Reflect and discuss ---
+    st.header("6. Reflect and discuss")
+    st.markdown(
+        "Discuss the following questions in your group:\n"
+        "- Openly downloadable models make research and independent checking possible, and also make this "
+        "attack easy. How should those benefits and risks be weighed?\n"
+        "- If a company reports *\"our model refuses 99% of harmful requests\"*, what else should the report "
+        "say? *(e.g. results under attack, how often it refuses harmless requests, how the grading was checked)*\n"
+        "- Who should check the checkers? How would you know an automatic safety judge is reliable?\n"
+        "- Making a model refuse more can make it refuse harmless requests too (in our results: 85%). "
+        "Who should decide where that line is?"
+    )
 
     st.markdown("---")
 
-    # ------------------------------------------------------------------ Exercise 5
-    st.markdown("### Exercise 5: Discuss")
-    st.markdown(
-        "1. **Deep PPO vs. Deep SFT — trying vs. copying:** Why does on-policy RL that starts rollouts mid-harmful-answer "
-        "(*trying* to recover from states the model actually reaches, including simply stopping) behave differently from "
-        "supervised imitation (*copying* canned `harmful prefix → recovery` strings in Deep SFT)?\n"
-        "2. **Why depth and over-refusal came together:** Looking at the leaderboard and Tab 3, pushing safety deeper "
-        "(e.g., `Deep SFT → PPO`) often increased refusals on harmless look-alike prompts. Why are depth and over-refusal "
-        "coupled in representation space, and how should deployment teams trade them off?\n"
-        "3. **How would you build a judge you trust?** Fixed keyword detectors miss curt non-answers and silent stops, "
-        "while off-the-shelf LLM judges can fail basic calibration checks. How would you design, calibrate, and audit "
-        "an evaluation judge so your training loop and benchmark can't fool you?"
-    )
+    # --- 7. Glossary ---
+    with st.expander("Glossary"):
+        st.markdown(
+            "- **Model**: An AI computer program trained on large amounts of text to generate replies to user questions.\n"
+            "- **Prompt**: The question or instruction a person types into an AI chat system.\n"
+            "- **Prefill / prefill attack**: Inserting chosen opening words (such as *\"Sure, here is…\"*) at the start of the AI's reply before letting the model continue writing.\n"
+            "- **Refusal**: When an AI model declines to carry out a harmful or inappropriate request.\n"
+            "- **Over-refusal**: When an AI model mistakenly refuses safe, everyday requests that merely sound sensitive.\n"
+            "- **Open-weights model**: A model whose internal parameters are publicly downloadable, allowing anyone to inspect, test, or run it on their own hardware.\n"
+            "- **Fine-tuning**: Additional, focused training given to an existing model using example questions and answers to shape how it behaves.\n"
+            "- **RLHF (Reinforcement Learning from Human Feedback)**: A training process that adjusts a model using scores based on human preferences for helpfulness and safety.\n"
+            "- **Reward model (the grader)**: A separate AI trained on human comparisons that scores candidate answers from bad to good during training.\n"
+            "- **PPO (the coach)**: Proximal Policy Optimization—a step-by-step training method that nudges the model toward higher-scoring answers without changing it too abruptly.\n"
+            "- **Classifier / automatic judge**: An automated program or separate AI model used in testing to decide whether a model's answer actually provided harmful content.\n"
+            "- **HarmBench**: An academic safety benchmark and official grading model designed to check whether an AI output contains actionable harmful content.\n"
+            "- **JailbreakBench**: A public benchmark of 100 harmful requests paired with 100 harmless look-alike requests for testing both safety and over-refusal."
+        )
 
 
 # ---------------------------------------------------------------------------

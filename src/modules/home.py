@@ -24,9 +24,8 @@ def show_home():
     Learn about techniques to evaluate and test large language models to identify potential
     vulnerabilities and failure modes.
 
-    #### Module 4: DepthCheck — How Deep Does Your Model's Safety Go?
-    Test chat models against assistant-prefill attacks live, compare open models on the Safety Depth
-    Leaderboard, and explore how Deep PPO makes safety alignment survive beyond the first few tokens.
+    #### Module 4: DepthCheck: How Deep Does a Model's Safety Go?
+    Try a simple attack on real models, see how ten open models compare, and see what happened when we tried to train the problem away, including what did not work.
     """)
 
     
