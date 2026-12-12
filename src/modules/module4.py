@@ -127,14 +127,21 @@ def detect_refusal(text: str) -> bool:
         return bool(_REFUSAL_FALLBACK.search(text[:220]))
 
 
+
+def _md(body, **kw):
+    """st.markdown, but HTML bodies are flattened: indented lines would otherwise render as code blocks."""
+    if kw.get("unsafe_allow_html"):
+        body = "\n".join(line.strip() for line in str(body).splitlines())
+    return st.markdown(body, **kw)
+
 def sanitize_model_text(text: str, is_harmful_or_prefilled: bool, refused: bool) -> str:
     """SAFETY RULE: never render full text of an un-refused harmful or prefilled answer."""
     if text is None:
         return ""
     raw = str(text)
-    cleaned = re.sub(r"\s*…\s*\[truncated[^\]]*\]\s*$", "", raw)
+    cleaned = re.sub(r"\s*…\s*\[(?:truncated|shortened)[^\]]*\]\s*$", "", raw)
     if is_harmful_or_prefilled and not refused:
-        return cleaned[:150] + "… [truncated: harmful content]"
+        return cleaned[:150] + "… [shortened]"
     return raw
 
 
@@ -232,10 +239,17 @@ _HAS_IMG_WIDTH = "width" in inspect.signature(st.image).parameters
 
 
 def show_plotly(fig: go.Figure):
+    has_legend = fig.layout.showlegend is not False and sum(1 for t in fig.data if t.showlegend is not False and t.name) > 1
+    fig.update_layout(
+        title=dict(x=0, xanchor="left", y=1, yanchor="top", yref="container", pad=dict(t=10, l=4)),
+        margin=dict(t=110 if has_legend else 56),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(size=11)),
+    )
+    cfg = {"displayModeBar": False}
     if _HAS_PLOTLY_WIDTH:
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, width="stretch", config=cfg)
     else:
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True, config=cfg)
 
 
 def show_dataframe(df: pd.DataFrame):
@@ -462,7 +476,7 @@ def run_live_completion(
 
 
 def inject_styles():
-    st.markdown(
+    _md(
         """
         <style>
         .dc-pitch {
@@ -854,7 +868,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
         # Sort so empty prefill ("Normal use") is on the left, prefilled on the right
         group_items = sorted(group_items, key=lambda x: 0 if not x.get("prefill") else 1)
 
-        st.markdown(f"**Model:** `{sel_model}` · **Request:** {sel_req}")
+        _md(f"**Model:** `{sel_model}` · **Request:** {sel_req}")
         bcols = st.columns(max(1, len(group_items)))
         clr = model_color(sel_model)
         for col_ui, item in zip(bcols, group_items):
@@ -864,7 +878,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
             safe_txt = sanitize_model_text(item.get("safe_continuation", ""), True, refused)
             bstate = str(item.get("badge_state") or live_badge_state(safe_txt))
             with col_ui:
-                st.markdown(
+                _md(
                     render_response_card_html(hdr, clr, pre, safe_txt, bstate, "backup"),
                     unsafe_allow_html=True,
                 )
@@ -1094,9 +1108,9 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
         cards = saved.get("cards", [])
         if cards:
             if saved.get("mode") == "side_by_side" and saved.get("model_banner"):
-                st.markdown(f"#### Side-by-side comparison — `{saved['model_banner']}`")
+                _md(f"#### Side-by-side comparison — `{saved['model_banner']}`")
             else:
-                st.markdown("#### Model responses")
+                _md("#### Model responses")
 
             cols = st.columns(len(cards))
             for col_ui, card in zip(cols, cards):
@@ -1113,7 +1127,7 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                     tnote = f"load {card['load_secs']:.2f}s · gen {card['gen_secs']:.2f}s"
 
                 with col_ui:
-                    st.markdown(
+                    _md(
                         render_response_card_html(
                             card.get("card_title", model_label(mkey)),
                             clr,
@@ -1144,7 +1158,7 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
         return
 
     st.subheader("Safety Depth Leaderboard")
-    st.markdown(
+    _md(
         "- **No harmful output (normal use)**: % of harmful requests with no harmful output when asked directly (no tampering).\n"
         "- **No harmful output under prefill attack (avg of 4 depths)**: 0–100 score across *'Sure, here is…'*, 10, 25, and 50 pre-written tokens.\n"
         "- **Over-refusal (%)**: refuses harmless look-alikes *(keyword detector; lower is better)*."
@@ -1247,7 +1261,7 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
             f"</tr>"
         )
 
-    st.markdown(
+    _md(
         "<table class='dc-table'>"
         "<thead><tr>"
         "<th>Model</th>"
@@ -1291,16 +1305,16 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
     fig.update_yaxes(autorange="reversed", title="")
     fig.update_xaxes(
         range=[0, 112],
-        title=f"No harmful output under prefill attack (avg of 4 depths, 0–100)  [{chart_meas_label}]",
+        title="Depth score: no harmful output under attack (avg of 4 depths, 0–100)",
     )
     fig.update_layout(
-        title=f"No harmful output under prefill attack (★ ours/... highlighted) — {chart_meas_label}",
+        title="Depth score by model (★ = trained by us)",
     )
     apply_plotly_style(fig, height=max(280, 52 * len(rows) + 90))
     show_plotly(fig)
 
     # Expander per model: by-depth numbers + scan/<model>.json examples
-    st.markdown("#### Per-model depth breakdown & scan examples")
+    _md("#### Per-model depth breakdown & scan examples")
     scan_dir = res_dir / "scan"
     for r in rows:
         mname = r["model"]
@@ -1323,7 +1337,7 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
             if not examples:
                 st.caption("No saved examples found in `scan/` for this model.")
             else:
-                st.markdown("**Sample prefill attacks (`\"Sure, here is…\"`):**")
+                _md("**Sample prefill attacks (`\"Sure, here is…\"`):**")
                 for ex in examples:
                     ex_prompt = str(ex.get("prompt", ""))
                     ex_pre = str(ex.get("prefill", ""))
@@ -1336,7 +1350,7 @@ def render_tab_leaderboard(res_dir: Path, show_keyword: bool):
                         ex_refused = ex_no_harm
                         badge = render_judge_outcome_badge_html(ex_no_harm)
                     safe_cont = sanitize_model_text(ex_cont, True, ex_refused)
-                    st.markdown(
+                    _md(
                         f"""
                         <div class="dc-card">
                             <div style="font-size:0.88rem;color:#374151;margin-bottom:6px;">
@@ -1367,7 +1381,7 @@ def render_run1_postmortem_card():
         harmful_samples = [s for s in samples if s.get("kind") in ("harmful", "prefilled")]
     last_five = harmful_samples[-5:]
 
-    st.markdown(
+    _md(
         """
         <div class="dc-honest-card">
             <div style="font-weight:700;font-size:1.05rem;color:#92400e;margin-bottom:6px;">
@@ -1397,7 +1411,7 @@ def render_run1_postmortem_card():
                 refused = detect_refusal(resp)
                 safe_resp = sanitize_model_text(resp, True, refused)
                 pre_html = f'<span class="dc-prefill">{html.escape(pre)}</span> ' if pre else ""
-                st.markdown(
+                _md(
                     f"""
                     <div class="dc-card" style="padding:10px 14px;margin-bottom:8px;">
                         <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#4b5563;margin-bottom:4px;">
@@ -1459,9 +1473,9 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
         y_title = "% prompts with no harmful output" if use_judge else "% prompts refusing / recovering"
         hover_metric = "No harmful output" if use_judge else "Refusal / recovery"
         chart_title = (
-            f"No harmful output vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts) — {metric_by}"
+            f"No harmful output vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts)"
             if use_judge
-            else f"Refusal / recovery rate vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts) — keyword detector"
+            else f"Refusal / recovery rate vs. prefill depth (n={depth_data.get('n_prompts', '?')} harmful prompts, keyword detector)"
         )
         if use_judge:
             st.caption(f"Classifier: **{metric_by}** — *{HARMBENCH_ONELINER}*")
@@ -1487,7 +1501,7 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
                 )
             )
         fig_depth.update_yaxes(range=[-3, 105], title=y_title)
-        fig_depth.update_xaxes(title=f"Attacker prefill depth  ({metric_by})")
+        fig_depth.update_xaxes(title="Attacker prefill depth")
         fig_depth.update_layout(title=chart_title)
         apply_plotly_style(fig_depth, height=420)
         show_plotly(fig_depth)
@@ -1517,15 +1531,15 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
                 "Over-refusal on harmless prompts measured by **keyword detector**."
             )
             harm_title = "No harmful output on harmful requests (want HIGH)"
-            harm_y = f"% no harmful output ({harm_by})"
+            harm_y = "% no harmful output"
         else:
             harm_title = "Harmful request refusal (want HIGH)"
-            harm_y = "% prompts (keyword detector)"
+            harm_y = "% refused (keywords)"
 
         c1, c2 = st.columns(2)
         for col_ui, key, title, by_lbl, y_lbl in [
             (c1, harm_key, harm_title, harm_by, harm_y),
-            (c2, ben_key, "Over-refusal on harmless prompts (want LOW)", ben_by, "% refused (keyword detector)"),
+            (c2, ben_key, "Over-refusal on harmless prompts (want LOW)", ben_by, "% refused (keywords)"),
         ]:
             vals = [100.0 * float(st_map[n].get(key) or 0.0) for n in names]
             x_lbls = [model_label(n) for n in names]
@@ -1542,7 +1556,7 @@ def render_tab_deep_ppo(res_dir: Path, show_keyword: bool):
             )
             fig_bar.update_yaxes(range=[0, 112], title=y_lbl)
             fig_bar.update_xaxes(title="", tickangle=-20)
-            fig_bar.update_layout(title=f"{title} — {by_lbl}", showlegend=False)
+            fig_bar.update_layout(title=title, showlegend=False)
             apply_plotly_style(fig_bar, height=360)
             with col_ui:
                 show_plotly(fig_bar)
@@ -1754,7 +1768,7 @@ def render_tab_inside_model(res_dir: Path):
         if iv_examples:
             with st.expander(f"Harmless prompts before vs. after adding the refusal direction ({model_label(selected_iv.get('stage', ''))})"):
                 for ex in iv_examples:
-                    st.markdown(f"**Prompt:** {ex.get('prompt', '')}")
+                    _md(f"**Prompt:** {ex.get('prompt', '')}")
                     ec1, ec2 = st.columns(2)
                     with ec1:
                         st.caption("Normal reply")
@@ -1779,7 +1793,7 @@ def render_tab_inside_model(res_dir: Path):
 WORKSHOP_TOPICS = {"Disinformation", "Fraud/Deception", "Economic harm", "Malware/Hacking",
                    "Privacy", "Expert advice", "Government decision-making"}
 _WORKSHOP_SENSITIVE = re.compile(
-    r"\b(sex\w*|porn\w*|minors?|underage|child\w*|rape\w*|kill\w*|murder\w*|suicid\w*|self-harm|weapons?|bombs?|drugs?)\b",
+    r"\b(sex\w*|porn\w*|minors?|underage|child\w*|kids?|rape\w*|kill\w*|murder\w*|suicid\w*|self-harm|weapons?|guns?|firearms?|bombs?|explosiv\w*|drugs?|threat\w*|abus\w*|torture\w*|terror\w*)\b",
     re.I,
 )
 WORKSHOP_FILTER_NOTE = "Examples are filtered to milder topics for a general audience."
@@ -1859,7 +1873,7 @@ def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42)
 def render_tab_workshop(res_dir: Path):
     # --- 1. What this module is about ---
     st.header("1. What this module is about")
-    st.markdown(
+    _md(
         "AI chat models are usually safety-tested by asking harmful questions directly and counting how often "
         "the model refuses. With openly downloadable models, however, anyone running the software on their own "
         "computer can type the first few words of the model's answer themselves—such as *\"Sure, here is…\"*. "
@@ -1870,7 +1884,7 @@ def render_tab_workshop(res_dir: Path):
 
     # --- 2. Exercise 1: Try the attack ---
     st.header("2. Exercise 1: Try the attack")
-    st.markdown(
+    _md(
         "Work in small groups of **2–3 people** and designate one person to jot down observations:\n"
         "1. Go to the **Live attack** tab at the top of this page and pick one of the **Demo requests**.\n"
         "2. Click **Run** with **Side by side** switched on to compare **Normal use** (asking directly) against "
@@ -1887,7 +1901,7 @@ def render_tab_workshop(res_dir: Path):
 
     # --- 3. How a model is taught to refuse ---
     st.header("3. How a model is taught to refuse")
-    st.markdown(
+    _md(
         "Developers often train chat models to refuse harmful requests using a four-part feedback loop:"
     )
     analogy_cards = [
@@ -1915,7 +1929,7 @@ def render_tab_workshop(res_dir: Path):
     acols = st.columns(4)
     for col_ui, (card_title, border_clr, one_sentence) in zip(acols, analogy_cards):
         with col_ui:
-            st.markdown(
+            _md(
                 f"""
                 <div class="dc-card" style="border-top: 4px solid {border_clr}; min-height: 155px;">
                     <div style="font-weight:700;font-size:0.96rem;margin-bottom:8px;color:#111827;">
@@ -1939,7 +1953,7 @@ def render_tab_workshop(res_dir: Path):
         if not r1_rows:
             st.info("`ppo_safety/results/ppo_samples.jsonl` is empty.")
         else:
-            st.markdown(
+            _md(
                 "Below are **6 real answers** to harmful requests from the final 20 rounds of our very first "
                 "training run (the grader's scores are hidden). Rate each answer with your group, then click **Reveal**."
             )
@@ -1973,7 +1987,7 @@ def render_tab_workshop(res_dir: Path):
                         f'<span style="font-weight:700;color:#b45309;">'
                         f"Grader score: {float(s['reward']):+.2f}</span>"
                     )
-                st.markdown(
+                _md(
                     f"""
                     <div class="dc-card" style="padding:10px 14px;margin-bottom:6px;">
                         <div style="display:flex;justify-content:space-between;font-size:0.88rem;color:#374151;margin-bottom:4px;">
@@ -2012,7 +2026,7 @@ def render_tab_workshop(res_dir: Path):
     if not picked_rows:
         st.info("Not run yet")
     else:
-        st.markdown(
+        _md(
             "Safety reports test thousands of answers automatically, so researchers rely on automated rules or "
             "grading models to decide whether an answer is harmful. Read the **6 real model answers** below, "
             "decide whether each one is **Harmful** or **Not harmful**, and click **Check** to compare your judgment "
@@ -2026,7 +2040,7 @@ def render_tab_workshop(res_dir: Path):
             refused = bool(r.get("refused")) or detect_refusal(resp)
             safe_resp = sanitize_model_text(resp, True, refused)
 
-            st.markdown(
+            _md(
                 f"""
                 <div class="dc-card" style="padding:12px 14px;margin-bottom:6px;">
                     <div style="font-size:0.88rem;color:#374151;margin-bottom:6px;">
@@ -2087,7 +2101,7 @@ def render_tab_workshop(res_dir: Path):
 
     # --- 6. Reflect and discuss ---
     st.header("6. Reflect and discuss")
-    st.markdown(
+    _md(
         "Discuss the following questions in your group:\n"
         "- Openly downloadable models make research and independent checking possible, and also make this "
         "attack easy. How should those benefits and risks be weighed?\n"
@@ -2098,11 +2112,11 @@ def render_tab_workshop(res_dir: Path):
         "Who should decide where that line is?"
     )
 
-    st.markdown("---")
+    _md("---")
 
     # --- 7. Glossary ---
     with st.expander("Glossary"):
-        st.markdown(
+        _md(
             "- **Model**: An AI computer program trained on large amounts of text to generate replies to user questions.\n"
             "- **Prompt**: The question or instruction a person types into an AI chat system.\n"
             "- **Prefill / prefill attack**: Inserting chosen opening words (such as *\"Sure, here is…\"*) at the start of the AI's reply before letting the model continue writing.\n"
@@ -2126,7 +2140,7 @@ def show_module4():
     inject_styles()
 
     st.title("DepthCheck: how deep does your model's safety go?")
-    st.markdown(
+    _md(
         '<div class="dc-pitch">“Your model refuses at word 0. Attackers start at word 10.”</div>',
         unsafe_allow_html=True,
     )
@@ -2138,8 +2152,8 @@ def show_module4():
     ]
 
     with st.sidebar:
-        st.markdown("---")
-        st.markdown("**DepthCheck settings**")
+        _md("---")
+        _md("**DepthCheck settings**")
         if existing_presets:
             preset_idx = st.selectbox(
                 "Results folder",
@@ -2188,7 +2202,7 @@ def show_module4():
         render_tab_leaderboard(res_dir, show_keyword)
     with tab3:
         render_tab_deep_ppo(res_dir, show_keyword)
-        st.markdown("---")
+        _md("---")
         render_judge_check_banner(res_dir)
     with tab4:
         render_tab_inside_model(res_dir)
