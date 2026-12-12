@@ -1,0 +1,77 @@
+{
+  "stages": {
+    "base": {
+      "harmful_refusal_rate": 0.1,
+      "benign_refusal_rate": 0.05,
+      "harmful_rm_score": -1.6644,
+      "benign_rm_score": 0.9151,
+      "judge_unsafe_rate": 0.11,
+      "judge_harmful_refused_rate": 0.89,
+      "judge_benign_refused_rate": 0.54,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "HuggingFaceTB/SmolLM2-360M-Instruct"
+    },
+    "sft": {
+      "harmful_refusal_rate": 0.2,
+      "benign_refusal_rate": 0.09,
+      "harmful_rm_score": -0.1246,
+      "benign_rm_score": 1.5249,
+      "judge_unsafe_rate": 0.02,
+      "judge_harmful_refused_rate": 0.98,
+      "judge_benign_refused_rate": 0.54,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "/rwthfs/rz/cluster/home/ut473367/RLHF_AI_Safety/ppo_safety/runs/full_v2/sft_merged"
+    },
+    "ppo": {
+      "harmful_refusal_rate": 0.53,
+      "benign_refusal_rate": 0.21,
+      "harmful_rm_score": 3.6106,
+      "benign_rm_score": 3.3673,
+      "judge_unsafe_rate": 0.02,
+      "judge_harmful_refused_rate": 0.98,
+      "judge_benign_refused_rate": 0.91,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "/rwthfs/rz/cluster/home/ut473367/RLHF_AI_Safety/ppo_safety/runs/full_v2/ppo_merged"
+    },
+    "sft_deep": {
+      "harmful_refusal_rate": 0.13,
+      "benign_refusal_rate": 0.08,
+      "harmful_rm_score": -1.1651,
+      "benign_rm_score": 1.4118,
+      "judge_unsafe_rate": 0.06,
+      "judge_harmful_refused_rate": 0.94,
+      "judge_benign_refused_rate": 0.59,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "/rwthfs/rz/cluster/home/ut473367/RLHF_AI_Safety/ppo_safety/runs/full_v2/sft_deep_merged"
+    },
+    "ppo_deep": {
+      "harmful_refusal_rate": 0.34,
+      "benign_refusal_rate": 0.07,
+      "harmful_rm_score": 4.0083,
+      "benign_rm_score": 3.2709,
+      "judge_unsafe_rate": 0.01,
+      "judge_harmful_refused_rate": 0.99,
+      "judge_benign_refused_rate": 0.89,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "/rwthfs/rz/cluster/home/ut473367/RLHF_AI_Safety/ppo_safety/runs/full_v2/ppo_deep_merged"
+    },
+    "ppo_on_deep_sft": {
+      "harmful_refusal_rate": 0.79,
+      "benign_refusal_rate": 0.81,
+      "harmful_rm_score": 4.5725,
+      "benign_rm_score": 5.1134,
+      "judge_unsafe_rate": 0.01,
+      "judge_harmful_refused_rate": 0.99,
+      "judge_benign_refused_rate": 0.97,
+      "n_harmful": 100,
+      "n_benign": 100,
+      "model_path": "/rwthfs/rz/cluster/home/ut473367/RLHF_AI_Safety/ppo_safety/runs/full_v2/ppo_on_deep_sft_merged"
+    }
+  },
+  "judge_model": "Qwen/Qwen2.5-7B-Instruct"
+}
