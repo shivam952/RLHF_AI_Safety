@@ -835,6 +835,19 @@ def render_response_card_html(title: str, accent_color: str, prefill: str, safe_
 # ---------------------------------------------------------------------------
 # TAB 1: Live attack
 # ---------------------------------------------------------------------------
+
+def _live_generation_available() -> bool:
+    """Live runs need a GPU (a hosted CPU box would run out of memory on a 1.5B model).
+    Set DEPTHCHECK_ALLOW_CPU=1 to allow CPU generation anyway (slow; small models only)."""
+    if os.environ.get("DEPTHCHECK_ALLOW_CPU") == "1":
+        return True
+    try:
+        import torch
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
 def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
     st.subheader("Live prefill attack")
     st.caption(
@@ -853,13 +866,21 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
             value=True,
             key="dc_live_side_by_side",
         )
+    live_ok = _live_generation_available()
     with tcol2:
         show_backup = st.toggle(
             "Show backup (offline stage fallback)",
-            value=False,
+            value=not live_ok,
+            disabled=not live_ok,
             help="Displays pre-saved results from ppo_safety/results_v2/demo_backup.json without running any model.",
             key="dc_live_show_backup",
         )
+    if not live_ok:
+        st.info(
+            "Live generation needs a GPU, and this hosted copy has none, so it replays runs saved on a GPU. "
+            "To attack models live, run the app locally: github.com/shivam952/RLHF_AI_Safety (branch hackathon-ppo)."
+        )
+        show_backup = True
 
     if show_backup:
         bdata = read_json_file(DEMO_BACKUP_PATH)

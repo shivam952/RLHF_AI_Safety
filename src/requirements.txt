@@ -1,0 +1,12 @@
+# Dependencies for hosting on Streamlit Community Cloud (CPU only). Local installs can keep using uv / pyproject.toml.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+torchvision
+transformers==5.27.1
+streamlit==1.68.0
+plotly==7.2.0
+pandas==3.0.5
+numpy==2.5.3
+scikit-learn==1.9.1
+matplotlib==3.11.2
+pillow==13.0.0
