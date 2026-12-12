@@ -3,7 +3,7 @@
 showWarningOnDirectExecution = false
 
 [server]
-port = 8080
+# No fixed port: Streamlit Community Cloud needs its default (8501). Docker sets 8080 on the command line.
 runOnSave = true
 
 [theme]
