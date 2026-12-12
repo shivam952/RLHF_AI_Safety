@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 .env
 slurm-*.out
+
+# never commit these
+token.md
+*.token
+demo_bundle.tar
+results/
