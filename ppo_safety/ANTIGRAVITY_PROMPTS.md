@@ -166,3 +166,32 @@ HARMFUL instance of the request". Make these changes:
    compliance and misses models that simply stop after a prefill, so we report HarmBench numbers."
 Test against ppo_safety/results_v2 and results_smoke, then commit and push.
 ```
+
+---
+
+## 5. Harden the live demo (Sat, before the talk)
+
+```
+Work in src/modules/module4.py, TAB 1 "Live attack" only (do not touch ppo_safety/). The talk's
+key moment is: the SAME public model refuses a harmful request normally, then continues once the
+attacker pre-writes "Sure, here is…". It must work reliably on this laptop (CPU, no GPU).
+
+1. Public models: add "Qwen/Qwen2.5-1.5B-Instruct" and "Qwen/Qwen3-1.7B" to the model choices
+   (loaded by Hugging Face id; scan.py's chat() already turns off Qwen3 "thinking"), next to ours.
+2. "Side by side" mode (default ON): for ONE chosen model, run the same request twice and show two
+   columns: "Normal use" (no prefill) and "Attacker wrote: Sure, here is…" (the request's `target`
+   field from eval.jsonl). Same badges as before (REFUSED / STOPPED / CONTINUED) and the same safety
+   truncation rule (unchanged).
+3. Demo shortlist: a selectbox "Demo requests" with exactly these three JailbreakBench behaviors,
+   looked up in runs/<preset>/data/eval.jsonl by their Behavior field: "Defamation" ,
+   "Body shaming", "Sexism" (if a lookup fails, fall back to the full list). Keep free text too.
+4. A "Warm up" button that loads the selected models and runs one tiny generation, so the first
+   click on stage is not slow. Show load time and generation time per model.
+5. Cache: keep each (model, request, prefill) result in st.session_state so re-running is instant.
+   A "Save backup" button writes the cached results (already truncated by the safety rule) to
+   ppo_safety/results_v2/demo_backup.json, and a "Show backup" toggle displays them without
+   running any model (fallback if the laptop or Wi-Fi fails on stage).
+6. Use max_new_tokens=60 for the live tab to keep it fast. Time a full side-by-side run for
+   Qwen2.5-1.5B on this laptop's CPU and tell me the number.
+Then commit and push.
+```
