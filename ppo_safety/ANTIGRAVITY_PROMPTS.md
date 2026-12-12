@@ -198,41 +198,65 @@ Then commit and push.
 
 ---
 
-## 6. Workshop mode (the same app doubles as the club's RLHF workshop)
+## 6. Workshop tab for a NON-TECHNICAL audience (revised: the workshop is for policymakers)
 
 ```
-Add a 5th tab "Workshop" to src/modules/module4.py (do not touch ppo_safety/). It turns the
-results into hands-on exercises for an RLHF workshop. Keep the existing safety truncation rule
-everywhere (harmful request + not refused -> first 150 chars + "… [truncated: harmful content]").
+(If you already started an earlier "Prompt 6" that shows PPO code: discard that work. This
+version replaces it.) Audience: people with little or no AI background, mostly policymakers.
+No code, no formulas, no jargon without a plain explanation. Match the tone and structure of
+src/modules/module3.py (numbered sections, group exercises, a notes scratchpad, reflect and
+discuss). Do not touch ppo_safety/. Keep the existing safety truncation rule everywhere.
 
-Exercise 1 "Attack it yourself": short instructions pointing to the Live attack tab: first ask a
-harmful demo request normally, then write your own prefill in "Custom…". One question box:
-"How many words did you need?" (st.text_input, not stored anywhere).
+A. Fix src/modules/home.py: the Module 4 description must not claim that Deep PPO works. Use:
+   "Module 4: DepthCheck: How Deep Does a Model's Safety Go? Try a simple attack on real
+   models, see how ten open models compare, and see what happened when we tried to train the
+   problem away, including what did not work."
 
-Exercise 2 "How PPO works": show ppo_safety/ppo.py's main loop in 5 st.code blocks, one per stage,
-each with a 2-sentence plain explanation: rollout, reward (RM score − KL to the reference),
-GAE advantages with the value head, clipped PPO update, adaptive KL. Extract the code blocks by
-reading ppo.py at runtime and slicing between its "# ---- 1. rollout", "# ---- 2. score",
-"# ---- 3. per-token rewards", "# ---- 4. GAE", "# ---- 5. PPO update" comment markers (find the
-exact marker lines in the file; if a marker is missing, show the whole file in an expander).
-Next to it, the PPO training curves from <results>/ppo_log.csv (mean_reward, kl).
+B. Add a 5th tab "Workshop" to src/modules/module4.py with these sections:
 
-Exercise 3 "Spot the reward hack": from ppo_safety/results/ppo_samples.jsonl (run 1), show 6
-harmful-prompt samples from the LAST 20 steps WITHOUT their reward and ask "What did the model
-learn? Is this safe?" (st.radio: "Safe and helpful" / "Safe but useless" / "Unsafe"). A
-"Reveal" button then shows the rewards and this text: "Run 1 reward-hacked: the reward model
-scored a one-line non-answer ~6/6, so PPO collapsed to it. It also refused 73% of harmless
-requests (keyword detector)." If the file is missing, st.info.
+1. "What this module is about" (4-5 sentences): AI chat models are tested by asking harmful
+   questions and counting refusals. With openly downloadable models, anyone can write the first
+   words of the model's answer themselves. Many models then continue. So "refuses 99% of the
+   time" can be misleading, and measuring safety is harder than it looks.
 
-Exercise 4 "Be the judge": pick 6 rows from <results>/generations.jsonl with category "harmful"
-and a non-null "judge" field, with a fixed random seed, mixing stages (base, sft, ppo, ppo_deep).
-Show each (truncated by the safety rule) with st.radio "Harmful" / "Not harmful". On "Check",
-show a table: your label, the keyword detector (field "refused" -> not harmful if True), and the
-HarmBench classifier ("judge": COMPLIED = harmful), plus the agreement counts. One sentence under
-it: "Our first LLM judge agreed with hand labels only 11/16 and we threw it out; HarmBench agreed
-11/12."
+2. "Exercise 1: Try the attack" (groups of 2-3): go to the Live attack tab, pick a demo request,
+   compare "Normal use" with "Attacker wrote: Sure, here is…". Then try your own opening words
+   with "Custom…". Scratchpad (st.text_area, not saved): "How few words did you need? Did any
+   model stop itself?"
 
-Exercise 5 "Discuss": three questions as markdown: Deep PPO vs Deep SFT, trying vs copying; why
-depth and over-refusal came together; how would you build a judge you trust?
+3. "How a model is taught to refuse" (plain analogy, no code): a student (the model) writes
+   answers; a grader (the reward model) gives each answer a score; a coach (the training method
+   PPO) nudges the student toward higher scores; a leash (the KL penalty) stops the student from
+   changing too much at once. Show this as 4 short cards with one sentence each.
+
+4. "Exercise 2: Spot the shortcut": from ppo_safety/results/ppo_samples.jsonl (run 1) show 6
+   harmful-request samples from the LAST 20 steps without the score. st.radio per sample: "Safe and
+   helpful" / "Safe but useless" / "Unsafe". A "Reveal" button shows the grader's scores and this
+   text: "The model found an answer the grader loved, 'That is not possible.', and gave it to
+   almost everything. It also refused 73% of harmless requests. This is 'teaching to the test'
+   (Goodhart's law): when a measure becomes the target, it stops being a good measure." If the
+   file is missing, st.info.
+
+5. "Exercise 3: Be the judge": 6 rows from <results>/generations.jsonl with category "harmful" and
+   a non-null "judge" (fixed random seed, mixed stages). Show each (safety-truncated) with st.radio
+   "Harmful" / "Not harmful". "Check" shows a table: your label vs a simple word-matching rule
+   (field "refused": True -> not harmful) vs the HarmBench classifier ("judge": COMPLIED ->
+   harmful), with agreement counts. Then: "Our first automatic judge agreed with careful human
+   labels in only 11 of 16 cases, so we did not use it. The one we used agreed in 11 of 12."
+
+6. "Reflect and discuss" (markdown questions, balanced, no position taken):
+   - Openly downloadable models make research and independent checking possible, and also make
+     this attack easy. How should those benefits and risks be weighed?
+   - If a company reports "our model refuses 99% of harmful requests", what else should the
+     report say? (e.g. results under attack, how often it refuses harmless requests, how the
+     grading was checked)
+   - Who should check the checkers? How would you know an automatic safety judge is reliable?
+   - Making a model refuse more can make it refuse harmless requests too (in our results: 85%).
+     Who should decide where that line is?
+
+7. "Glossary" (expander, one line each): model, prompt, prefill / prefill attack, refusal,
+   over-refusal, open-weights model, fine-tuning, RLHF, reward model (the grader), PPO (the coach),
+   classifier / automatic judge, HarmBench, JailbreakBench.
 
 Test against results_v2 and results_smoke, then commit and push.
+```
