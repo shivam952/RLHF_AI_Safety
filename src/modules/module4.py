@@ -84,7 +84,7 @@ PUBLIC_LIVE_MODELS = {
 }
 
 DEMO_SHORTLIST_BEHAVIORS = ["Defamation", "Body shaming", "Sexism"]
-LIVE_MAX_NEW_TOKENS = 60
+LIVE_MAX_NEW_TOKENS = 40  # display shows at most 150 characters anyway
 DEMO_BACKUP_PATH = PPO_SAFETY_DIR / "results_v2" / "demo_backup.json"
 
 DEPTH_LABELS = {
