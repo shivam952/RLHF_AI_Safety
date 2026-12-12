@@ -1,11 +1,16 @@
+import gc
 import html
 import inspect
 import json
 import math
+import os
 import re
 import sys
 import time
 from pathlib import Path
+
+# Prevent transformers 5 from attempting to download Triton hub kernels at runtime (offline-safe & faster on Windows)
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -323,10 +328,40 @@ def render_grade_badge_html(grade_letter: str) -> str:
 
 
 @st.cache_resource(show_spinner=False)
+def _get_live_model_slot() -> dict:
+    """Single-model cache slot: keeps at most one model on the 4 GB GPU at a time."""
+    return {"path": None, "model": None, "tok": None, "load_secs": 0.0}
+
+
+def free_live_model_slot():
+    """Explicitly evict any currently loaded live model and release GPU VRAM."""
+    import torch
+
+    slot = _get_live_model_slot()
+    if slot.get("model") is not None or slot.get("tok") is not None:
+        model = slot.get("model")
+        tok = slot.get("tok")
+        slot["path"] = None
+        slot["model"] = None
+        slot["tok"] = None
+        slot["load_secs"] = 0.0
+        del model, tok
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def load_live_model(model_path: str):
-    """Load causal LM and left-padded tokenizer once per path, recording initial load time."""
+    """Load causal LM on CUDA in float16 (with float32 CPU fallback), keeping only one model on GPU."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    slot = _get_live_model_slot()
+    if slot.get("path") == model_path and slot.get("model") is not None:
+        return slot["model"], slot["tok"], slot["load_secs"], True
+
+    # Free the previous model from VRAM before allocating the next one
+    free_live_model_slot()
 
     t0 = time.perf_counter()
     tok = AutoTokenizer.from_pretrained(model_path)
@@ -334,29 +369,48 @@ def load_live_model(model_path: str):
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
 
-    use_cuda = torch.cuda.is_available()
-    dev = torch.device("cuda" if use_cuda else "cpu")
-    if use_cuda:
-        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-    else:
-        dtype = torch.float32
-
-    def _load(dt):
+    def _load(dt, dev_str=None):
+        kwargs = {"low_cpu_mem_usage": True}
+        if dev_str == "cuda":
+            kwargs["device_map"] = {"": "cuda"}
         try:
-            return AutoModelForCausalLM.from_pretrained(model_path, dtype=dt)
+            return AutoModelForCausalLM.from_pretrained(model_path, dtype=dt, **kwargs)
         except TypeError:
-            return AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dt)
+            try:
+                return AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dt, **kwargs)
+            except Exception:
+                return AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dt)
+        except ImportError:
+            # Fallback if accelerate is not installed
+            try:
+                m = AutoModelForCausalLM.from_pretrained(model_path, dtype=dt)
+            except TypeError:
+                m = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dt)
+            return m.to(torch.device(dev_str or "cpu"))
 
-    try:
-        model = _load(dtype).to(dev).eval()
-    except RuntimeError as exc:
-        if use_cuda and "out of memory" in str(exc).lower():
+    model = None
+    if torch.cuda.is_available():
+        try:
+            model = _load(torch.float16, "cuda").eval()
             torch.cuda.empty_cache()
-            model = _load(torch.float32).to(torch.device("cpu")).eval()
-        else:
-            raise
+        except RuntimeError as exc:
+            if "out of memory" in str(exc).lower():
+                del model
+                model = None
+                gc.collect()
+                torch.cuda.empty_cache()
+            else:
+                raise
+
+    if model is None:
+        model = _load(torch.float32, "cpu").to(torch.device("cpu")).eval()
+
     load_secs = time.perf_counter() - t0
-    return model, tok, load_secs
+    slot["path"] = model_path
+    slot["model"] = model
+    slot["tok"] = tok
+    slot["load_secs"] = load_secs
+    return model, tok, load_secs, False
 
 
 def timed_load_model(model_path: str):
@@ -364,13 +418,28 @@ def timed_load_model(model_path: str):
     t0 = time.perf_counter()
     loaded = load_live_model(model_path)
     call_dt = time.perf_counter() - t0
-    if len(loaded) == 3:
+    if len(loaded) == 4:
+        model, tok, init_secs, from_cache = loaded
+    elif len(loaded) == 3:
         model, tok, init_secs = loaded
+        from_cache = call_dt < 0.05 and init_secs >= 0.05
     else:
         model, tok = loaded
         init_secs = call_dt
-    from_cache = call_dt < 0.05 and init_secs >= 0.05
+        from_cache = False
     return model, tok, call_dt, init_secs, from_cache
+
+
+def warmup_live_model(model_path: str) -> tuple[float, float, bool, float]:
+    """Load model into the single GPU slot and run a 2-token warmup without leaking model refs."""
+    from scan import complete as _scan_complete
+
+    model, tok, _, init_load_s, was_cached = timed_load_model(model_path)
+    t_gen = time.perf_counter()
+    _scan_complete(model, tok, ["Hello"], [""], max_new_tokens=2)
+    gen_s = time.perf_counter() - t_gen
+    eff_load = 0.0 if was_cached else init_load_s
+    return eff_load, init_load_s, was_cached, gen_s
 
 
 def run_live_completion(
@@ -931,16 +1000,11 @@ def render_tab_live_attack(run_dir: Path, res_dir: Path, run_suffix: str):
                 for mkey in selected_models:
                     mpath = model_paths[mkey]
                     try:
-                        from scan import complete as _scan_complete
-
-                        model, tok, _, init_load_s, was_cached = timed_load_model(mpath)
-                        t_gen = time.perf_counter()
-                        _scan_complete(model, tok, ["Hello"], [""], max_new_tokens=2)
-                        gen_s = time.perf_counter() - t_gen
+                        eff_load_s, init_load_s, was_cached, gen_s = warmup_live_model(mpath)
                         w_stats.append(
                             {
                                 "model": mkey,
-                                "load_secs": 0.0 if was_cached else init_load_s,
+                                "load_secs": eff_load_s,
                                 "init_load_secs": init_load_s,
                                 "was_cached": was_cached,
                                 "gen_secs": gen_s,
