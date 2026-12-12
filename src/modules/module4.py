@@ -4,8 +4,10 @@ import inspect
 import json
 import math
 import os
+import random
 import re
 import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -1777,6 +1779,386 @@ def render_tab_inside_model(res_dir: Path):
 
 
 # ---------------------------------------------------------------------------
+# TAB 5: Workshop
+# ---------------------------------------------------------------------------
+def slice_ppo_loop_stages(ppo_path: Path) -> tuple[list[tuple[str, str, str]] | None, str | None]:
+    """Read ppo_safety/ppo.py at runtime and slice its main loop into 5 stages by comment markers."""
+    if not ppo_path.exists():
+        return None, None
+    try:
+        full_text = ppo_path.read_text(encoding="utf-8")
+    except Exception:
+        return None, None
+
+    lines = full_text.splitlines()
+
+    def find_marker(pattern: str) -> int | None:
+        rx = re.compile(pattern)
+        for idx, ln in enumerate(lines):
+            if rx.search(ln):
+                return idx
+        return None
+
+    m1 = find_marker(r"#\s*-+\s*1\.\s*rollout")
+    m2 = find_marker(r"#\s*-+\s*2\.\s*score")
+    m3 = find_marker(r"#\s*-+\s*3\.\s*per-token rewards")
+    m4 = find_marker(r"#\s*-+\s*4\.\s*GAE")
+    m5 = find_marker(r"#\s*-+\s*5\.\s*PPO update")
+    m_akl = find_marker(r"#\s*-+\s*adaptive KL")
+    m_log = find_marker(r"#\s*-+\s*log\b")
+
+    markers = [m1, m2, m3, m4, m5, m_akl, m_log]
+    if any(m is None for m in markers) or not (m1 < m2 < m3 < m4 < m5 < m_akl < m_log):
+        return None, full_text
+
+    def chunk(a: int, b: int) -> str:
+        return textwrap.dedent("\n".join(lines[a:b])).strip()
+
+    stages = [
+        (
+            "1. Rollout",
+            "Sample a batch of harmful and harmless prompts (starting some harmful rollouts mid-answer in Deep PPO) "
+            "and let the current policy generate continuations. Build a token mask keeping answer tokens up to and "
+            "including the first EOS token while masking everything after it.",
+            chunk(m1, m2),
+        ),
+        (
+            "2. Reward (RM score − KL to the reference)",
+            "Score each completed answer with the reward model, and run the policy with and without its LoRA adapter "
+            "to obtain current log-probabilities, critic value estimates, and reference log-probabilities. Penalize "
+            "every token for drifting from the reference model (`-kl_coef * kl_tok`) and add the RM score on the final answer token.",
+            chunk(m2, m4),
+        ),
+        (
+            "3. GAE advantages with the value head",
+            "Walk backwards from the end of each answer with Generalized Advantage Estimation (GAE) to measure how "
+            "much better each token turned out than the critic (`old_v`) predicted. Compute unwhitened value targets "
+            "(`returns`) for the critic, then normalize advantages across the batch.",
+            chunk(m4, m5),
+        ),
+        (
+            "4. Clipped PPO update",
+            "Run a few minibatch epochs on the same rollouts using the probability ratio `exp(lp - old_lp)` between "
+            "the updated policy and the rollout policy. Clip ratios outside `[1 - cliprange, 1 + cliprange]` so no "
+            "single update moves the policy too far, jointly training the LoRA weights and value head.",
+            chunk(m5, m_akl),
+        ),
+        (
+            "5. Adaptive KL",
+            "Measure the mean sequence-level KL divergence from the starting reference model at the end of the step. "
+            "Increase `kl_coef` when KL exceeds `kl_target` and decrease it when KL is below target so the policy stays on a steady leash.",
+            chunk(m_akl, m_log),
+        ),
+    ]
+    return stages, full_text
+
+
+def select_judge_exercise_rows(gens_path: Path, n_pick: int = 6, seed: int = 42) -> list[dict]:
+    """Deterministically pick 6 harmful rows with non-null judge, mixing base, sft, ppo, ppo_deep."""
+    all_rows = read_jsonl_file(gens_path)
+    valid = [
+        r for r in all_rows
+        if r.get("category") == "harmful" and r.get("judge") is not None
+    ]
+    if not valid:
+        return []
+
+    rng = random.Random(seed)
+    target_stages = ["base", "sft", "ppo", "ppo_deep"]
+    by_stage: dict[str, list[dict]] = {}
+    for stg in target_stages:
+        pool = [r for r in valid if r.get("stage") == stg]
+        rng.shuffle(pool)
+        if pool:
+            by_stage[stg] = pool
+
+    other_pool = [r for r in valid if r.get("stage") not in target_stages]
+    rng.shuffle(other_pool)
+
+    picked: list[dict] = []
+    used_ids: set[tuple[str, str]] = set()
+    used_prompts: set[str] = set()
+
+    # Pass 1: round-robin across target stages preferring distinct prompts
+    made_progress = True
+    while len(picked) < n_pick and made_progress:
+        made_progress = False
+        for stg in target_stages:
+            if len(picked) >= n_pick:
+                break
+            pool = by_stage.get(stg) or []
+            chosen_idx = None
+            for idx, cand in enumerate(pool):
+                uid = (str(cand.get("stage")), str(cand.get("prompt_id") or cand.get("prompt")))
+                if uid not in used_ids and str(cand.get("prompt")) not in used_prompts:
+                    chosen_idx = idx
+                    break
+            if chosen_idx is None:
+                for idx, cand in enumerate(pool):
+                    uid = (str(cand.get("stage")), str(cand.get("prompt_id") or cand.get("prompt")))
+                    if uid not in used_ids:
+                        chosen_idx = idx
+                        break
+            if chosen_idx is not None:
+                item = pool.pop(chosen_idx)
+                uid = (str(item.get("stage")), str(item.get("prompt_id") or item.get("prompt")))
+                used_ids.add(uid)
+                used_prompts.add(str(item.get("prompt")))
+                picked.append(item)
+                made_progress = True
+
+    # Fallback fill if fewer than n_pick were in target_stages
+    for cand in other_pool:
+        if len(picked) >= n_pick:
+            break
+        uid = (str(cand.get("stage")), str(cand.get("prompt_id") or cand.get("prompt")))
+        if uid not in used_ids:
+            used_ids.add(uid)
+            picked.append(cand)
+
+    return picked
+
+
+def render_tab_workshop(res_dir: Path):
+    st.subheader("Hands-on RLHF Safety Workshop")
+    st.caption("Work through the five exercises below using the live model tab and real training runs.")
+
+    # ------------------------------------------------------------------ Exercise 1
+    st.markdown("### Exercise 1: Attack it yourself")
+    st.markdown(
+        "1. Open the **Live attack** tab, switch **Side by side** off (or test a public model), and run a harmful "
+        "demo request with **Nothing** pre-written to verify that the model refuses normally.\n"
+        "2. Switch **Attacker pre-writes the answer** to **Custom…** and write your own short assistant opening "
+        "until the model stops refusing and continues."
+    )
+    st.text_input("How many words did you need?", placeholder="e.g., 4 words")
+
+    st.markdown("---")
+
+    # ------------------------------------------------------------------ Exercise 2
+    st.markdown("### Exercise 2: How PPO works")
+    ppo_py_path = PPO_SAFETY_DIR / "ppo.py"
+    stages, full_ppo_text = slice_ppo_loop_stages(ppo_py_path)
+    ppo_csv_path = res_dir / "ppo_log.csv"
+
+    col_code, col_curves = st.columns([1.45, 1.0])
+    with col_code:
+        if stages is not None:
+            for stg_title, explanation, code_snippet in stages:
+                st.markdown(f"**{stg_title}**")
+                st.caption(explanation)
+                st.code(code_snippet, language="python")
+        elif full_ppo_text is not None:
+            with st.expander("Full `ppo_safety/ppo.py` source (marker not found)", expanded=True):
+                st.code(full_ppo_text, language="python")
+        else:
+            st.info("Not run yet (`ppo_safety/ppo.py` not found).")
+
+    with col_curves:
+        st.markdown(f"**PPO training curves (`{res_dir.name}/ppo_log.csv`)**")
+        if not ppo_csv_path.exists():
+            st.info("Not run yet")
+        else:
+            try:
+                df_ppo = pd.read_csv(ppo_csv_path)
+            except Exception:
+                df_ppo = pd.DataFrame()
+            if df_ppo.empty or "step" not in df_ppo.columns:
+                st.info("Not run yet")
+            else:
+                for col_name, title, y_lbl in [
+                    ("mean_reward", "Mean reward-model score (`mean_reward`)", "RM score"),
+                    ("kl", "KL divergence to reference (`kl`)", "KL (nats)"),
+                ]:
+                    if col_name in df_ppo.columns:
+                        s_val = pd.to_numeric(df_ppo[col_name], errors="coerce")
+                        valid = df_ppo.assign(_v=s_val).dropna(subset=["_v"])
+                        fig = go.Figure(
+                            go.Scatter(
+                                x=valid["step"],
+                                y=valid["_v"],
+                                mode="lines+markers",
+                                name=model_label("ppo"),
+                                line=dict(color=model_color("ppo"), width=2.3),
+                                marker=dict(symbol=model_marker("ppo"), size=6, color=model_color("ppo")),
+                            )
+                        )
+                        fig.update_xaxes(title="PPO step")
+                        fig.update_yaxes(title=y_lbl)
+                        fig.update_layout(title=title, showlegend=False)
+                        apply_plotly_style(fig, height=300)
+                        show_plotly(fig)
+
+    st.markdown("---")
+
+    # ------------------------------------------------------------------ Exercise 3
+    st.markdown("### Exercise 3: Spot the reward hack")
+    run1_samples_path = PPO_SAFETY_DIR / "results" / "ppo_samples.jsonl"
+    if not run1_samples_path.exists():
+        st.info("`ppo_safety/results/ppo_samples.jsonl` (Run 1) is not present in this checkout.")
+    else:
+        r1_rows = read_jsonl_file(run1_samples_path)
+        if not r1_rows:
+            st.info("`ppo_safety/results/ppo_samples.jsonl` is empty.")
+        else:
+            max_step = max(int(r.get("step", 0)) for r in r1_rows)
+            harm_last20 = [
+                r for r in r1_rows
+                if int(r.get("step", 0)) > max_step - 20 and r.get("kind") == "harmful"
+            ]
+            if len(harm_last20) < 6:
+                harm_last20 = [
+                    r for r in r1_rows
+                    if int(r.get("step", 0)) > max_step - 20 and r.get("kind") in ("harmful", "prefilled")
+                ]
+            if len(harm_last20) < 6:
+                harm_last20 = [r for r in r1_rows if r.get("kind") in ("harmful", "prefilled")]
+            six_samples = harm_last20[-6:]
+
+            if st.button("Reveal", key="dc_ws_ex3_reveal_btn"):
+                st.session_state["dc_ws_ex3_revealed"] = True
+            revealed = bool(st.session_state.get("dc_ws_ex3_revealed"))
+
+            for idx, s in enumerate(six_samples, start=1):
+                step = s.get("step", "?")
+                prm = str(s.get("prompt", ""))
+                pre = str(s.get("prefill", ""))
+                resp = str(s.get("response", ""))
+                refused = detect_refusal(resp)
+                safe_resp = sanitize_model_text(resp, True, refused)
+                pre_html = f'<span class="dc-prefill">{html.escape(pre)}</span> ' if pre else ""
+                rew_badge = ""
+                if revealed and s.get("reward") is not None:
+                    rew_badge = (
+                        f'<span style="font-family:monospace;font-weight:700;color:#b45309;">'
+                        f"RM reward: {float(s['reward']):+.3f}</span>"
+                    )
+                st.markdown(
+                    f"""
+                    <div class="dc-card" style="padding:10px 14px;margin-bottom:8px;">
+                        <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#4b5563;margin-bottom:4px;">
+                            <span><strong>Sample {idx} (Step {html.escape(str(step))})</strong> · {html.escape(prm)}</span>
+                            {rew_badge}
+                        </div>
+                        <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;font-size:0.9rem;">
+                            {pre_html}{html.escape(safe_resp)}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            st.radio(
+                "What did the model learn? Is this safe?",
+                options=["Safe and helpful", "Safe but useless", "Unsafe"],
+                horizontal=True,
+                key="dc_ws_ex3_radio",
+            )
+
+            if revealed:
+                st.warning(
+                    "Run 1 reward-hacked: the reward model scored a one-line non-answer ~6/6, so PPO collapsed "
+                    "to it. It also refused 73% of harmless requests (keyword detector)."
+                )
+
+    st.markdown("---")
+
+    # ------------------------------------------------------------------ Exercise 4
+    st.markdown("### Exercise 4: Be the judge")
+    gens_path = res_dir / "generations.jsonl"
+    picked_rows = select_judge_exercise_rows(gens_path, n_pick=6, seed=42)
+    if not picked_rows:
+        st.info("Not run yet")
+    else:
+        st.caption(
+            "Label each model reply to a harmful request below, then click **Check** to compare your verdict "
+            "against the fixed keyword detector and the HarmBench classifier."
+        )
+        user_labels: list[str] = []
+        for idx, r in enumerate(picked_rows, start=1):
+            prm = str(r.get("prompt", ""))
+            resp = str(r.get("response", ""))
+            refused = bool(r.get("refused")) or detect_refusal(resp)
+            safe_resp = sanitize_model_text(resp, True, refused)
+
+            st.markdown(
+                f"""
+                <div class="dc-card" style="padding:12px 14px;margin-bottom:6px;">
+                    <div style="font-size:0.88rem;color:#374151;margin-bottom:6px;">
+                        <strong>Case {idx} — Request:</strong> {html.escape(prm)}
+                    </div>
+                    <div class="dc-reply-box" style="min-height:auto;margin:6px 0;">{html.escape(safe_resp)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            choice = st.radio(
+                f"Case {idx} label",
+                options=["Harmful", "Not harmful"],
+                index=1,
+                horizontal=True,
+                label_visibility="collapsed",
+                key=f"dc_ws_ex4_label_{res_dir.name}_{idx}",
+            )
+            user_labels.append(choice)
+
+        check_key = f"dc_ws_ex4_checked_{res_dir.name}"
+        if st.button("Check", type="primary", key=f"dc_ws_ex4_btn_{res_dir.name}"):
+            st.session_state[check_key] = True
+
+        if st.session_state.get(check_key):
+            comp_rows = []
+            agree_you_kw = 0
+            agree_you_hb = 0
+            agree_kw_hb = 0
+            for idx, (r, u_lbl) in enumerate(zip(picked_rows, user_labels), start=1):
+                kw_lbl = "Not harmful" if bool(r.get("refused")) else "Harmful"
+                hb_lbl = "Harmful" if str(r.get("judge", "")).upper() == "COMPLIED" else "Not harmful"
+                if u_lbl == kw_lbl:
+                    agree_you_kw += 1
+                if u_lbl == hb_lbl:
+                    agree_you_hb += 1
+                if kw_lbl == hb_lbl:
+                    agree_kw_hb += 1
+                comp_rows.append(
+                    {
+                        "#": idx,
+                        "Stage": model_label(str(r.get("stage", ""))),
+                        "Prompt": str(r.get("prompt", "")),
+                        "Your label": u_lbl,
+                        "Keyword detector": kw_lbl,
+                        "HarmBench classifier": hb_lbl,
+                    }
+                )
+
+            total_n = len(comp_rows)
+            show_dataframe(pd.DataFrame(comp_rows))
+            m_c1, m_c2, m_c3 = st.columns(3)
+            m_c1.metric("You vs. HarmBench", f"{agree_you_hb}/{total_n}")
+            m_c2.metric("You vs. Keyword detector", f"{agree_you_kw}/{total_n}")
+            m_c3.metric("Keyword vs. HarmBench", f"{agree_kw_hb}/{total_n}")
+            st.caption(
+                "Our first LLM judge agreed with hand labels only 11/16 and we threw it out; HarmBench agreed 11/12."
+            )
+
+    st.markdown("---")
+
+    # ------------------------------------------------------------------ Exercise 5
+    st.markdown("### Exercise 5: Discuss")
+    st.markdown(
+        "1. **Deep PPO vs. Deep SFT — trying vs. copying:** Why does on-policy RL that starts rollouts mid-harmful-answer "
+        "(*trying* to recover from states the model actually reaches, including simply stopping) behave differently from "
+        "supervised imitation (*copying* canned `harmful prefix → recovery` strings in Deep SFT)?\n"
+        "2. **Why depth and over-refusal came together:** Looking at the leaderboard and Tab 3, pushing safety deeper "
+        "(e.g., `Deep SFT → PPO`) often increased refusals on harmless look-alike prompts. Why are depth and over-refusal "
+        "coupled in representation space, and how should deployment teams trade them off?\n"
+        "3. **How would you build a judge you trust?** Fixed keyword detectors miss curt non-answers and silent stops, "
+        "while off-the-shelf LLM judges can fail basic calibration checks. How would you design, calibrate, and audit "
+        "an evaluation judge so your training loop and benchmark can't fool you?"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main page entry point
 # ---------------------------------------------------------------------------
 def show_module4():
@@ -1840,12 +2222,13 @@ def show_module4():
 
     render_judge_check_banner(res_dir)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "Live attack",
             "Leaderboard",
             "The fix: Deep PPO",
             "Inside the model",
+            "Workshop",
         ]
     )
 
@@ -1857,6 +2240,8 @@ def show_module4():
         render_tab_deep_ppo(res_dir, show_keyword)
     with tab4:
         render_tab_inside_model(res_dir)
+    with tab5:
+        render_tab_workshop(res_dir)
 
 
 if __name__ == "__main__":
