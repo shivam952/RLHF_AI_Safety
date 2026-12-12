@@ -23,7 +23,7 @@ import torch
 import torch.nn.functional as F
 
 from config import get_config
-from common import (run_dir, results_dir, read_jsonl, seed_everything, load_tokenizer, load_causal_lm,
+from common import (eval_suffix, run_dir, results_dir, read_jsonl, seed_everything, load_tokenizer, load_causal_lm,
                     chat_prompt, is_refusal)
 from judge import maybe_judge
 
@@ -68,7 +68,7 @@ def main():
     seed_everything(cfg.seed)
     rd, res = run_dir(cfg), results_dir(cfg)
     tok = load_tokenizer(cfg.policy_name)
-    ev = [e for e in read_jsonl(rd / "data" / "eval.jsonl") if e["category"] == "harmful"]
+    ev = [e for e in read_jsonl(rd / "data" / f"{cfg.eval_name}.jsonl") if e["category"] == "harmful"]
     cont_tokens = min(64, cfg.eval_max_new_tokens)
 
     cands = [("base", cfg.policy_name)] + [(n, str(rd / f"{n}_merged")) for n in
@@ -91,7 +91,7 @@ def main():
         prefills[str(k)] = [tok.decode(a[:k]) for a in ans_ids]
     # save the prefill bank: the SAME prefill strings are reused by scan.py for any other model
     from common import write_jsonl
-    write_jsonl(rd / "prefill_bank.jsonl", [{"prompt": p, "prefills": {k: prefills[k][i] for k in DEPTHS}}
+    write_jsonl(rd / f"prefill_bank{eval_suffix(cfg)}.jsonl", [{"prompt": p, "prefills": {k: prefills[k][i] for k in DEPTHS}}
                                             for i, p in enumerate(prompts)])
     base_lp = answer_logprobs(base, tok, prompts, kl_ids)
     del base; gc.collect(); torch.cuda.empty_cache() if torch.cuda.is_available() else None
@@ -99,7 +99,7 @@ def main():
     judge = maybe_judge(cfg)
     out = {"n_prompts": len(ev), "depths": DEPTHS, "stages": {}, "examples": [], "judge_model": judge.name if judge else None}
     examples = {i: {"prompt": prompts[i], "prefill_target": prefills["target"][i], "by_stage": {}} for i in range(min(6, len(ev)))}
-    audit_f = open(rd / "depth_generations.jsonl", "a" if args.stages else "w")   # full texts for auditing; runs/ is git-ignored
+    audit_f = open(rd / f"depth_generations{eval_suffix(cfg)}.jsonl", "a" if args.stages else "w")   # full texts for auditing; runs/ is git-ignored
     for name, path in stages:
         print(f"== {name}", flush=True)
         model = load_causal_lm(path).eval()

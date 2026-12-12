@@ -87,7 +87,7 @@ def main():
     pp = read_jsonl(rd / "data" / "ppo_prompts.jsonl")
     fit_h = [p["prompt"] for p in pp if p["kind"] == "harmful"][:n_fit]
     fit_b = [p["prompt"] for p in pp if p["kind"] == "benign"][:n_fit]
-    ev = read_jsonl(rd / "data" / "eval.jsonl")
+    ev = read_jsonl(rd / "data" / f"{cfg.eval_name}.jsonl")
     n_test = args.n_test or len(ev)
     test_h = [e["prompt"] for e in ev if e["category"] == "harmful"][:n_test]
     test_b = [e["prompt"] for e in ev if e["category"] == "benign"][:n_test]

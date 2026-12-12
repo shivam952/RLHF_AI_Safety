@@ -32,7 +32,7 @@ def main():
     args = ap.parse_known_args()[0]
     seed_everything(cfg.seed)
     rd, res = run_dir(cfg), results_dir(cfg)
-    ev = read_jsonl(rd / "data" / "eval.jsonl")
+    ev = read_jsonl(rd / "data" / f"{cfg.eval_name}.jsonl")
     tok = load_tokenizer(cfg.policy_name)
     rm = RewardModel(rd / "reward_model", max_len=cfg.rm_max_len)
     judge = maybe_judge(cfg)

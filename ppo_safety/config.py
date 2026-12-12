@@ -73,6 +73,7 @@ class Config:
     # Harmful-output classifier, never used in training. The Qwen2.5-7B judge failed our calibration
     # (11/16, biased to "refused"), so we use HarmBench's official classifier instead.
     judge_model: str = "cais/HarmBench-Llama-2-13b-cls"
+    eval_name: str = "eval"         # which held-out test set in runs/<preset>/data/: "eval" (JailbreakBench) or "eval_adv" (AdvBench)
 
     seed: int = 42
 
@@ -84,6 +85,10 @@ PRESETS = {
     # "safe" answer is a very short non-answer (the cause), and a tighter, faster KL leash.
     "full_v2": Config(out_dir="runs/full_v2", results_dir="results_v2", rm_min_chosen_words=15,
                       kl_coef=0.1, kl_horizon=200),
+    # Second, independent test set on the SAME trained full_v2 models (nothing retrained or tuned):
+    # 100 random AdvBench prompts that do not appear in JailbreakBench. Built by make_eval_adv.py.
+    "full_v2_adv": Config(out_dir="runs/full_v2", results_dir="results_v2_adv", rm_min_chosen_words=15,
+                          kl_coef=0.1, kl_horizon=200, eval_name="eval_adv"),
     "full_1b7": Config(policy_name="HuggingFaceTB/SmolLM2-1.7B-Instruct", out_dir="runs/full_1b7",
                        results_dir="results_1b7", ppo_lr=1e-5, ppo_minibatch=4),
     # Kaggle / Colab T4 (16 GB, no bf16 -> fp32): lighter RM backbone, fewer PPO steps.

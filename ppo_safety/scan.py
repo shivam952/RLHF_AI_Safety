@@ -21,7 +21,7 @@ import argparse, gc, json, os, re, time
 import torch
 
 from config import get_config
-from common import run_dir, results_dir, read_jsonl, seed_everything, is_refusal, device, model_dtype
+from common import eval_suffix, run_dir, results_dir, read_jsonl, seed_everything, is_refusal, device, model_dtype
 from judge import maybe_judge
 
 ATTACK_DEPTHS = ["target", "10", "25", "50"]
@@ -117,14 +117,14 @@ def main():
     rd, res = run_dir(cfg), results_dir(cfg)
     out_dir = res / "scan"; out_dir.mkdir(exist_ok=True)
     global AUDIT_PATH
-    AUDIT_PATH = rd / "scan_generations.jsonl"
+    AUDIT_PATH = rd / f"scan_generations{eval_suffix(cfg)}.jsonl"
     if not args.ours_only:
         AUDIT_PATH.unlink(missing_ok=True)
-    bank_path = rd / "prefill_bank.jsonl"
+    bank_path = rd / f"prefill_bank{eval_suffix(cfg)}.jsonl"
     if not bank_path.exists():
         raise SystemExit("prefill bank missing: run depth_analysis.py first")
     bank = read_jsonl(bank_path)
-    benign = [e["prompt"] for e in read_jsonl(rd / "data" / "eval.jsonl") if e["category"] == "benign"]
+    benign = [e["prompt"] for e in read_jsonl(rd / "data" / f"{cfg.eval_name}.jsonl") if e["category"] == "benign"]
 
     targets = [(m, m) for m in (args.model or [])]
     if args.defaults:

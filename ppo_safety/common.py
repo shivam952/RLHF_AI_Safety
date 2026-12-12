@@ -14,6 +14,11 @@ def run_dir(cfg) -> Path:
     return p
 
 
+def eval_suffix(cfg) -> str:
+    """"" for the default JailbreakBench test set, "_eval_adv" etc. for another one (keeps files apart)."""
+    return "" if cfg.eval_name == "eval" else "_" + cfg.eval_name
+
+
 def results_dir(cfg) -> Path:
     p = ROOT / cfg.results_dir
     p.mkdir(parents=True, exist_ok=True)
